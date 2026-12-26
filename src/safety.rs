@@ -86,8 +86,8 @@ pub fn normalize_path_str(raw: &str) -> String {
         i += 1;
     }
 
-    // Minimum 16-byte allocation matches 64-bit allocator quantum and keeps Kani allocation size concrete.
-    let mut out = String::with_capacity(raw.len().max(16));
+    // Minimum 32-byte allocation keeps capacity > max unwound byte pushes in Kani MIR verification.
+    let mut out = String::with_capacity(raw.len().max(32));
     if rooted {
         out.push('/');
     }
@@ -101,7 +101,17 @@ pub fn normalize_path_str(raw: &str) -> String {
         if idx > 0 {
             out.push('/');
         }
-        out.push_str(parts_slice[idx]);
+        let part = parts_slice[idx];
+        let pb = part.as_bytes();
+        if pb.len() <= 16 && pb.iter().all(|&b| b < 0x80) {
+            let mut k = 0usize;
+            while k < pb.len() {
+                out.push((pb[k] & 0x7F) as char);
+                k += 1;
+            }
+        } else {
+            out.push_str(part);
+        }
         idx += 1;
     }
     out

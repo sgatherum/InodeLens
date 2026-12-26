@@ -735,15 +735,20 @@ pub fn parse_getattrlistbulk_buffer(buf: &[u8], count: usize, entries: &mut Vec<
         if name_slice.is_empty() || is_dot || is_dotdot {
             continue;
         }
-        let mut name = String::with_capacity(name_slice.len().saturating_mul(3).max(16));
-        match std::str::from_utf8(name_slice) {
-            Ok(s) => name.push_str(s),
-            Err(_) => {
-                for chunk in name_slice.utf8_chunks() {
-                    name.push_str(chunk.valid());
-                    if !chunk.invalid().is_empty() {
-                        name.push('\u{FFFD}');
-                    }
+        let mut name = String::with_capacity(name_slice.len().saturating_mul(3).max(96));
+        if name_slice.iter().all(|&b| b < 0x80) {
+            let mut k = 0usize;
+            while k < name_slice.len() {
+                name.push((name_slice[k] & 0x7F) as char);
+                k += 1;
+            }
+        } else {
+            for chunk in name_slice.utf8_chunks() {
+                for ch in chunk.valid().chars() {
+                    name.push(ch);
+                }
+                if !chunk.invalid().is_empty() {
+                    name.push('\u{FFFD}');
                 }
             }
         }

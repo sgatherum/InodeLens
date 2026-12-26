@@ -47,10 +47,10 @@ jobs:
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           for h in \
-            kani_cross_volume_relocation_conserves_bytes_and_free_space \
             kani_duplicate_apply_strategy_zero_data_loss \
             kani_normalize_path_idempotent_and_no_root_escape \
-            kani_getattrlistbulk_parser_panic_free
+            kani_getattrlistbulk_parser_panic_free \
+            kani_cross_volume_relocation_conserves_bytes_and_free_space
           do
             echo "=== Verifying $h ==="
             cargo kani --no-default-features --lib --harness "$h"
