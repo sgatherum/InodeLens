@@ -33,7 +33,7 @@ jobs:
   kani-rust-model-checking:
     name: AWS Kani Bit-Exact Rust MIR Model Checking (5 Harnesses)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

@@ -26,7 +26,18 @@ impl SafetyVerdict {
 pub fn normalize_path_str(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let rooted = matches!(bytes.first(), Some(b'/' | b'\\'));
-    let mut parts: Vec<&str> = Vec::with_capacity((bytes.len() / 2) + 2);
+
+    // Fast stack buffer for short paths (<= 16 bytes) avoids heap Vec allocation in both
+    // production path checks and AWS Kani symbolic MIR verification.
+    let mut stack_parts: [&str; 16] = [""; 16];
+    let mut stack_len = 0usize;
+    let use_stack = bytes.len() <= 16;
+    let mut heap_parts: Vec<&str> = if use_stack {
+        Vec::new()
+    } else {
+        Vec::with_capacity((bytes.len() / 2) + 2)
+    };
+
     let mut seg_start = 0usize;
     let mut i = 0usize;
     while i <= bytes.len() {
@@ -39,34 +50,58 @@ pub fn normalize_path_str(raw: &str) -> String {
             if is_empty || is_dot {
                 // skip empty and `.` segments
             } else if is_dotdot {
-                if let Some(&last) = parts.last() {
+                if use_stack {
+                    if stack_len > 0 {
+                        let lb = stack_parts[stack_len - 1].as_bytes();
+                        let last_is_dotdot = lb.len() == 2 && lb[0] == b'.' && lb[1] == b'.';
+                        if rooted || !last_is_dotdot {
+                            stack_len -= 1;
+                        } else {
+                            stack_parts[stack_len] = "..";
+                            stack_len += 1;
+                        }
+                    } else if !rooted {
+                        stack_parts[stack_len] = "..";
+                        stack_len += 1;
+                    }
+                } else if let Some(&last) = heap_parts.last() {
                     let lb = last.as_bytes();
                     let last_is_dotdot = lb.len() == 2 && lb[0] == b'.' && lb[1] == b'.';
                     if rooted || !last_is_dotdot {
-                        parts.pop();
+                        heap_parts.pop();
                     } else {
-                        parts.push("..");
+                        heap_parts.push("..");
                     }
                 } else if !rooted {
-                    parts.push("..");
+                    heap_parts.push("..");
                 }
+            } else if use_stack {
+                stack_parts[stack_len] = seg;
+                stack_len += 1;
             } else {
-                parts.push(seg);
+                heap_parts.push(seg);
             }
             seg_start = i + 1;
         }
         i += 1;
     }
-    let mut out = String::with_capacity(raw.len().max(1));
+
+    // Minimum 16-byte allocation matches 64-bit allocator quantum and keeps Kani allocation size concrete.
+    let mut out = String::with_capacity(raw.len().max(16));
     if rooted {
         out.push('/');
     }
+    let parts_slice: &[&str] = if use_stack {
+        &stack_parts[..stack_len]
+    } else {
+        &heap_parts
+    };
     let mut idx = 0usize;
-    while idx < parts.len() {
+    while idx < parts_slice.len() {
         if idx > 0 {
             out.push('/');
         }
-        out.push_str(parts[idx]);
+        out.push_str(parts_slice[idx]);
         idx += 1;
     }
     out

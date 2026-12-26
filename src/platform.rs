@@ -735,19 +735,18 @@ pub fn parse_getattrlistbulk_buffer(buf: &[u8], count: usize, entries: &mut Vec<
         if name_slice.is_empty() || is_dot || is_dotdot {
             continue;
         }
-        let name = match std::str::from_utf8(name_slice) {
-            Ok(s) => s.to_string(),
+        let mut name = String::with_capacity(name_slice.len().saturating_mul(3).max(16));
+        match std::str::from_utf8(name_slice) {
+            Ok(s) => name.push_str(s),
             Err(_) => {
-                let mut s = String::with_capacity(name_slice.len().saturating_mul(3));
                 for chunk in name_slice.utf8_chunks() {
-                    s.push_str(chunk.valid());
+                    name.push_str(chunk.valid());
                     if !chunk.invalid().is_empty() {
-                        s.push('\u{FFFD}');
+                        name.push('\u{FFFD}');
                     }
                 }
-                s
             }
-        };
+        }
 
         let dataless = bsd_flags & DARWIN_SF_DATALESS != 0;
         if dataless {

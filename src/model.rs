@@ -600,15 +600,21 @@ impl FileTree {
             return;
         }
         let src_parent = self.get(src_id).parent;
-        let src_name = self.get(src_id).name.clone();
         let src_kind = self.get(src_id).kind;
         let src_last_activity = self.get(src_id).last_activity;
+        let sym_name = if left_symlink {
+            Some(self.get(src_id).name.clone())
+        } else {
+            None
+        };
         let Some((moved_size, moved_files)) = self.detach_node(src_id, true) else {
             return;
         };
 
-        if left_symlink && src_parent != NO_NODE && self.is_alive(src_parent) {
-            self.add_child(src_parent, &src_name, NodeKind::Symlink, 0, 0);
+        if let Some(src_name) = sym_name {
+            if src_parent != NO_NODE && self.is_alive(src_parent) {
+                self.add_child(src_parent, &src_name, NodeKind::Symlink, 0, 0);
+            }
         }
 
         let inserted =
