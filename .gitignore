@@ -1,0 +1,10 @@
+# Build artifacts & packaged outputs (published via GitHub Releases)
+/target/
+/InodeLens.app/
+/*.dmg
+/bin/
+
+# macOS & SMB metadata
+.DS_Store
+._*
+.smbdelete*

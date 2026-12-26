@@ -1,0 +1,3 @@
+[build]
+# Disable incremental session lockfiles so builds also work seamlessly on SMB/network mounts.
+incremental = false
