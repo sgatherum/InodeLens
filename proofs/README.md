@@ -6,29 +6,25 @@ Machine-checked formal proofs (`leanprover/lean4:v4.16.0`, zero external depende
 
 ---
 
-## Why Formal Proofs Matter in a Storage Analyzer & Manager
+## Advantages of Lean 4 Proofing in a Storage Manager
 
-A storage manager performs **irreversible or cross-volume filesystem mutations** (permanent deletion, OS Trash moves, multi-gigabyte cross-drive relocations, symlink replacement, and duplicate removal). Unit tests check only a handful of concrete examples; **Lean 4 formal verification proves invariants universally across all possible inputs**:
+Most disk utilities only draw charts—a **storage manager** actually moves, links, and deletes gigabytes of real files. Normal software tests only check a handful of example folders; **Lean 4 mathematically proves the safety rules hold for *every* possible file, folder depth, and drive setup**:
 
-1. **Universal Ancestor & Subtree Protection (Eliminating Catastrophic Deletion Bugs)**
-   - *Risk in traditional disk tools*: Guardrail lists often check whether a path starts with `/System` or `~/.ssh`, while forgetting **upward ancestor closure**—allowing a user to accidentally delete or relocate a parent directory that *contains* a protected credential store, or enter an infinite self-copy loop when moving a folder into one of its own subfolders.
-   - *Lean 4 Advantage*: `Safety.lean` proves across **all** normalized segmented paths (`∀ policy p f`) that protected subtrees are both **downward-closed** (`forbidden_subtree_downward_closed`) and **upward-closed** (`forbidden_subtree_upward_closed`), `/` and `/Volumes/<disk>` roots are unconditionally `Forbidden`, and every approved move is strictly **cycle-free** (`validateMove_no_self_or_descendant_cycle`).
+1. **You Can't Delete Critical System Files—Even Indirectly**
+   - Basic blocklists stop you from deleting `/System` or `~/.ssh` directly, but bugs can slip through if someone selects a *parent* folder sitting above a protected folder, or tries to move a folder inside itself (causing an infinite copy loop). `Safety.lean` proves that protected folders—and every parent folder above them, plus `/` and mounted `/Volumes/*` drives—are always blocked, and moving a folder into itself is impossible.
 
-2. **Mathematically Exact Byte & Free-Space Accounting (Zero Phantom or Negative Space)**
-   - *Risk in traditional disk tools*: Unsigned integer underflows when files shrink/disappear mid-scan, double-counting hardlinks or APFS `clonefile` copy-on-write extents, or failing to reconcile volume free space after live moves make storage charts drift out of sync with reality.
-   - *Lean 4 Advantage*: `TreeAccounting.lean` and `Deduplication.lean` prove clamped non-negative delta propagation (`applyDelta_sub_clamped`), exact detach/re-attach round-trips (`detach_then_attach_roundtrip`), **single-attribution sizing** for hardlinks and APFS clones (`shared_extent_counted_exactly_once`: `k + 1` links to an extent of `B` bytes count as `B`, never `(k + 1) * B`), and **strict byte & free-space conservation** across cross-volume `Move` and `Move & Leave Symlink` operations (`0 B` symlink overhead).
+2. **Disk Sizes & Free-Space Numbers Always Add Up**
+   - Storage apps often show wrong numbers when files share disk space (macOS APFS clones and hardlinks), change size mid-scan, or move to another drive without rescanning. `TreeAccounting.lean` and `Deduplication.lean` prove shared files are counted only once, counters never glitch into negative or inflated sizes, and moving folders across drives (with or without leaving a symlink) updates used and free space accurately on both drives.
 
-3. **Zero Data-Loss Duplicate Cleanup & Creative Library Integrity**
-   - *Risk in traditional duplicate cleaners*: Auto-selection rules can accidentally mark *every* copy in a group for deletion, corrupt database-backed macOS creative bundles (`.photoslibrary`, `.fcpbundle`, `.logicx`, `.app`) by deleting internal assets, or delete APFS clones that free `0 B` of physical disk space.
-   - *Lean 4 Advantage*: `Deduplication.lean` proves `keeper_never_selected` and `nonempty_group_always_keeps_copy` (at least one copy in every non-empty duplicate group is guaranteed to remain unselected), `locked_library_never_selected` (bundle-locked files are never selected), and `shared_clone_never_selected` (zero-gain APFS clones are never auto-selected).
+3. **Duplicate Cleanup Never Deletes Your Last Copy**
+   - A bug in duplicate auto-selection could accidentally mark *every* copy of an important file for deletion, corrupt macOS app libraries (`.photoslibrary`, `.fcpbundle`, `.logicx`, `.app`), or delete APFS clones that free `0 B` on disk. `Deduplication.lean` proves at least one copy in every duplicate group is always kept safe, files inside app libraries stay locked, and zero-savings clones are skipped.
 
-4. **Sound `O(1)` Dormant Subtree Pruning & Non-Overlapping Unused Totals**
-   - *Risk in stale-file finders*: Reporting both a dormant parent folder *and* the files inside it inflates "reclaimable unused space" past the actual capacity of the disk, while naive pruning can miss a recently edited deep file inside a folded small-file bucket.
-   - *Lean 4 Advantage*: `UnusedConsolidation.lean` proves `dormant_dir_implies_all_children_dormant` (upward `max`-timestamp propagation makes `dir.last_activity ≤ cutoff` a sound certificate over all descendants, including folded buckets), `consolidatedUnused_le_total` (top-down consolidation never double-counts bytes), and `buildAgeBuckets_conserves_all_bytes` (the 5-segment Storage Age Bar partitions 100% of aged storage bytes).
+4. **Unused Space Totals Are Never Double-Counted**
+   - If a cleanup tool lists both an old project folder *and* the files inside it, it exaggerates how much space you will actually get back. `UnusedConsolidation.lean` proves that when a folder is marked unused, every file inside it truly hasn't been touched, parent and child folders are never counted twice, and the 5-part Storage Age bar accounts for 100% of your files.
 
-5. **Compile-Time Regression Gate & Zero-Trust Self-Auditing Binary**
-   - Every commit runs `./verify-proofs.sh` in GitHub Actions CI, rejecting any `sorry` placeholder or custom `axiom` declaration before invoking the Lean 4 kernel (`lake build`).
-   - All 4 `.lean` modules (**28 theorems**) are embedded directly inside `InodeLens` (`src/proofs.rs`), allowing anyone to inspect the proofs in the **`✓ Proofs`** GUI tab, run the sub-millisecond **Live Rust Invariant Self-Audit**, or invoke a local Lean 4 kernel via `inodelens proofs --verify`.
+5. **Checked Automatically on Every Update—and Built Into the App**
+   - Every code change is automatically checked on GitHub by Lean 4, AWS Kani, and 1,700+ randomized tests—with zero unproven shortcuts (`sorry` or custom `axiom`) allowed.
+   - All proof modules (**34 proofs & verification harnesses**) are embedded directly inside `InodeLens` (`src/proofs.rs`), so anyone can browse them in the **`◈ Proofs`** GUI tab, run the sub-millisecond **Live Invariant Audit**, or run a local Lean 4 kernel check via `inodelens proofs --verify`.
 
 ---
 

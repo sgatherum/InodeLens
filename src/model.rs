@@ -1,6 +1,6 @@
 //! Compact arena-backed file system tree, live mutation helpers, and search/analytics queries.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub type NodeId = u32;
@@ -88,15 +88,74 @@ pub struct VolumeMetrics {
     pub is_boot: bool,
 }
 
+/// Deterministic, contiguous flat map optimized for small volume tables (1–16 mounted disks)
+/// and friendly to symbolic Rust MIR model checkers (no `RandomState` thread-locals or raw B-tree nodes).
+#[derive(Clone, Debug)]
+pub struct VecMap<K, V> {
+    entries: Vec<(K, V)>,
+}
+
+impl<K, V> Default for VecMap<K, V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K, V> VecMap<K, V> {
+    pub const fn new() -> Self {
+        Self { entries: Vec::new() }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|(k, v)| (k, v))
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &V> {
+        self.entries.iter().map(|(_, v)| v)
+    }
+}
+
+impl<K: PartialEq, V> VecMap<K, V> {
+    pub fn insert(&mut self, key: K, val: V) -> Option<V> {
+        for (k, v) in &mut self.entries {
+            if *k == key {
+                return Some(std::mem::replace(v, val));
+            }
+        }
+        self.entries.push((key, val));
+        None
+    }
+
+    pub fn get(&self, key: &K) -> Option<&V> {
+        self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.entries.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    pub fn contains_key(&self, key: &K) -> bool {
+        self.entries.iter().any(|(k, _)| k == key)
+    }
+}
+
+impl<K: PartialEq, V> std::ops::Index<&K> for VecMap<K, V> {
+    type Output = V;
+
+    fn index(&self, key: &K) -> &Self::Output {
+        self.get(key).expect("VecMap key not found")
+    }
+}
+
 /// Arena-allocated filesystem hierarchy supporting both single-root and multi-volume whole-system trees.
 pub struct FileTree {
     pub nodes: Vec<Node>,
     pub root: NodeId,
     pub version: u64,
     /// Maps root/volume anchor nodes to their absolute filesystem path.
-    pub anchor_paths: BTreeMap<NodeId, PathBuf>,
+    pub anchor_paths: VecMap<NodeId, PathBuf>,
     /// Per-volume capacity & free-space metadata keyed by `VolumeRoot` (or single-volume `root`) NodeId.
-    pub volume_metrics: BTreeMap<NodeId, VolumeMetrics>,
+    pub volume_metrics: VecMap<NodeId, VolumeMetrics>,
 }
 
 impl FileTree {
@@ -112,14 +171,14 @@ impl FileTree {
             kind,
             flags: 0,
         };
-        let mut anchor_paths = BTreeMap::new();
+        let mut anchor_paths = VecMap::new();
         anchor_paths.insert(0, path);
         Self {
             nodes: vec![root_node],
             root: 0,
             version: 1,
             anchor_paths,
-            volume_metrics: BTreeMap::new(),
+            volume_metrics: VecMap::new(),
         }
     }
 
@@ -139,8 +198,8 @@ impl FileTree {
             nodes: vec![root_node],
             root: 0,
             version: 1,
-            anchor_paths: BTreeMap::new(),
-            volume_metrics: BTreeMap::new(),
+            anchor_paths: VecMap::new(),
+            volume_metrics: VecMap::new(),
         }
     }
 

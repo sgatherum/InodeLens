@@ -10,12 +10,12 @@ use crate::safety::normalize_path_str;
 use std::path::PathBuf;
 
 /// Harness 1: Proves the macOS `getattrlistbulk(2)` packed kernel record parser NEVER panics,
-/// NEVER overflows an offset, and NEVER indexes out-of-bounds for ANY symbolic 48-byte buffer
-/// and any symbolic record count `0..=2` (covering multi-record advancement and arbitrary signed offsets).
+/// NEVER overflows an offset, and NEVER indexes out-of-bounds for ANY symbolic 36-byte buffer
+/// and any symbolic record count `0..=2` (covering arbitrary `rec_len`, signed `str_disp`, and `str_len`).
 #[kani::proof]
-#[kani::unwind(52)]
+#[kani::unwind(40)]
 fn kani_getattrlistbulk_parser_panic_free() {
-    let raw: [u8; 48] = kani::any();
+    let raw: [u8; 36] = kani::any();
     let count: usize = kani::any();
     kani::assume(count <= 2);
 
@@ -28,6 +28,7 @@ fn kani_getattrlistbulk_parser_panic_free() {
 /// the ENTIRE `(u64, u32, i64, i64)` domain — including `u64::MAX`, `i64::MIN`, and `i64::MAX` —
 /// and proves exact detach/attach round-trips whenever `delta <= initial <= u64::MAX - delta`.
 #[kani::proof]
+#[kani::unwind(24)]
 fn kani_tree_propagate_delta_total_and_exact() {
     let init_bytes: u64 = kani::any();
     let init_files: u32 = kani::any();

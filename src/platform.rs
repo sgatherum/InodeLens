@@ -639,7 +639,7 @@ pub fn parse_getattrlistbulk_buffer(buf: &[u8], count: usize, entries: &mut Vec<
         let ret_ext = read_u32(rec, p + 16);
         p += 20;
 
-        let mut name = String::new();
+        let mut name_slice: &[u8] = &[];
         if ret_cmn & DARWIN_ATTR_CMN_NAME != 0 && p.saturating_add(8) <= rec.len() {
             let ref_pos = p;
             let str_disp = read_u32(rec, p) as i32;
@@ -652,11 +652,7 @@ pub fn parse_getattrlistbulk_buffer(buf: &[u8], count: usize, entries: &mut Vec<
                     let end = start.saturating_add(str_len).min(rec.len());
                     let raw = &rec[start..end];
                     let nul = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-                    let trimmed = &raw[..nul];
-                    name = match std::str::from_utf8(trimmed) {
-                        Ok(s) => s.to_string(),
-                        Err(_) => String::from_utf8_lossy(trimmed).into_owned(),
-                    };
+                    name_slice = &raw[..nul];
                 }
             }
         }
@@ -734,9 +730,22 @@ pub fn parse_getattrlistbulk_buffer(buf: &[u8], count: usize, entries: &mut Vec<
             ext_flags = read_u64(rec, p);
         }
 
-        if name.is_empty() || name == "." || name == ".." {
+        if name_slice.is_empty() || name_slice == b"." || name_slice == b".." {
             continue;
         }
+        let name = match std::str::from_utf8(name_slice) {
+            Ok(s) => s.to_string(),
+            Err(_) => {
+                let mut s = String::with_capacity(name_slice.len().saturating_mul(3));
+                for chunk in name_slice.utf8_chunks() {
+                    s.push_str(chunk.valid());
+                    if !chunk.invalid().is_empty() {
+                        s.push('\u{FFFD}');
+                    }
+                }
+                s
+            }
+        };
 
         let dataless = bsd_flags & DARWIN_SF_DATALESS != 0;
         if dataless {
