@@ -20,99 +20,120 @@ impl SafetyVerdict {
     }
 }
 
-/// Normalizes a Unix/Windows path string without touching disk (collapsing `.`, `..`, and duplicate slashes).
-/// Uses direct ASCII separator slicing (`'/'` and `'\\'` are single-byte ASCII `< 0x80`, never inside multi-byte UTF-8)
-/// for zero intermediate allocations and fast symbolic verification in AWS Kani.
-pub fn normalize_path_str(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let rooted = matches!(bytes.first(), Some(b'/' | b'\\'));
-
-    // Fast stack buffer for short paths (<= 16 bytes) avoids heap Vec allocation in both
-    // production path checks and AWS Kani symbolic MIR verification.
-    let mut stack_parts: [&str; 16] = [""; 16];
-    let mut stack_len = 0usize;
-    let use_stack = bytes.len() <= 16;
-    let mut heap_parts: Vec<&str> = if use_stack {
-        Vec::new()
-    } else {
-        Vec::with_capacity((bytes.len() / 2) + 2)
-    };
+/// Zero-allocation byte-slice path normalizer (collapsing `.`, `..`, and `/` or `\` separators)
+/// directly verified by AWS Kani symbolic model checking without heap allocator noise.
+/// Caller provides `out` with `out.len() >= raw.len().max(1)`. Returns normalized byte length.
+pub fn normalize_path_into_buf<const MAX_SEGS: usize>(raw: &[u8], out: &mut [u8]) -> usize {
+    let rooted = matches!(raw.first(), Some(b'/' | b'\\'));
+    let mut seg_starts = [0usize; MAX_SEGS];
+    let mut seg_ends = [0usize; MAX_SEGS];
+    let mut depth = 0usize;
 
     let mut seg_start = 0usize;
     let mut i = 0usize;
-    while i <= bytes.len() {
-        if i == bytes.len() || bytes[i] == b'/' || bytes[i] == b'\\' {
-            let seg = &raw[seg_start..i];
-            let sb = seg.as_bytes();
-            let is_empty = sb.is_empty();
-            let is_dot = sb.len() == 1 && sb[0] == b'.';
-            let is_dotdot = sb.len() == 2 && sb[0] == b'.' && sb[1] == b'.';
+    while i <= raw.len() {
+        if i == raw.len() || raw[i] == b'/' || raw[i] == b'\\' {
+            let slen = i - seg_start;
+            let is_empty = slen == 0;
+            let is_dot = slen == 1 && raw[seg_start] == b'.';
+            let is_dotdot = slen == 2 && raw[seg_start] == b'.' && raw[seg_start + 1] == b'.';
             if is_empty || is_dot {
-                // skip empty and `.` segments
+                // skip
             } else if is_dotdot {
-                if use_stack {
-                    if stack_len > 0 {
-                        let lb = stack_parts[stack_len - 1].as_bytes();
-                        let last_is_dotdot = lb.len() == 2 && lb[0] == b'.' && lb[1] == b'.';
-                        if rooted || !last_is_dotdot {
-                            stack_len -= 1;
-                        } else {
-                            stack_parts[stack_len] = "..";
-                            stack_len += 1;
-                        }
-                    } else if !rooted {
-                        stack_parts[stack_len] = "..";
-                        stack_len += 1;
-                    }
-                } else if let Some(&last) = heap_parts.last() {
-                    let lb = last.as_bytes();
-                    let last_is_dotdot = lb.len() == 2 && lb[0] == b'.' && lb[1] == b'.';
+                if depth > 0 {
+                    let ls = seg_starts[depth - 1];
+                    let le = seg_ends[depth - 1];
+                    let last_is_dotdot =
+                        (le - ls) == 2 && raw[ls] == b'.' && raw[ls + 1] == b'.';
                     if rooted || !last_is_dotdot {
-                        heap_parts.pop();
-                    } else {
-                        heap_parts.push("..");
+                        depth -= 1;
+                    } else if depth < MAX_SEGS {
+                        seg_starts[depth] = seg_start;
+                        seg_ends[depth] = i;
+                        depth += 1;
                     }
-                } else if !rooted {
-                    heap_parts.push("..");
+                } else if !rooted && depth < MAX_SEGS {
+                    seg_starts[depth] = seg_start;
+                    seg_ends[depth] = i;
+                    depth += 1;
                 }
-            } else if use_stack {
-                stack_parts[stack_len] = seg;
-                stack_len += 1;
-            } else {
-                heap_parts.push(seg);
+            } else if depth < MAX_SEGS {
+                seg_starts[depth] = seg_start;
+                seg_ends[depth] = i;
+                depth += 1;
             }
             seg_start = i + 1;
         }
         i += 1;
     }
 
-    // Minimum 32-byte allocation keeps capacity > max unwound byte pushes in Kani MIR verification.
-    let mut out = String::with_capacity(raw.len().max(32));
+    let mut pos = 0usize;
+    if rooted && pos < out.len() {
+        out[pos] = b'/';
+        pos += 1;
+    }
+    let mut idx = 0usize;
+    while idx < depth {
+        if idx > 0 && pos < out.len() {
+            out[pos] = b'/';
+            pos += 1;
+        }
+        let mut k = seg_starts[idx];
+        let end = seg_ends[idx];
+        while k < end && pos < out.len() {
+            out[pos] = raw[k];
+            pos += 1;
+            k += 1;
+        }
+        idx += 1;
+    }
+    pos
+}
+
+/// Normalizes a Unix/Windows path string without touching disk (collapsing `.`, `..`, and duplicate slashes).
+pub fn normalize_path_str(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    if bytes.len() <= 128 {
+        let mut buf = [0u8; 129];
+        let n = normalize_path_into_buf::<66>(bytes, &mut buf);
+        return std::str::from_utf8(&buf[..n]).unwrap_or_default().to_string();
+    }
+
+    let rooted = matches!(bytes.first(), Some(b'/' | b'\\'));
+    let mut parts: Vec<&str> = Vec::with_capacity((bytes.len() / 2) + 2);
+    let mut seg_start = 0usize;
+    let mut i = 0usize;
+    while i <= bytes.len() {
+        if i == bytes.len() || bytes[i] == b'/' || bytes[i] == b'\\' {
+            let seg = &raw[seg_start..i];
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    if let Some(&last) = parts.last() {
+                        if rooted || last != ".." {
+                            parts.pop();
+                        } else {
+                            parts.push("..");
+                        }
+                    } else if !rooted {
+                        parts.push("..");
+                    }
+                }
+                _ => parts.push(seg),
+            }
+            seg_start = i + 1;
+        }
+        i += 1;
+    }
+    let mut out = String::with_capacity(raw.len().max(1));
     if rooted {
         out.push('/');
     }
-    let parts_slice: &[&str] = if use_stack {
-        &stack_parts[..stack_len]
-    } else {
-        &heap_parts
-    };
-    let mut idx = 0usize;
-    while idx < parts_slice.len() {
+    for (idx, part) in parts.iter().enumerate() {
         if idx > 0 {
             out.push('/');
         }
-        let part = parts_slice[idx];
-        let pb = part.as_bytes();
-        if pb.len() <= 16 && pb.iter().all(|&b| b < 0x80) {
-            let mut k = 0usize;
-            while k < pb.len() {
-                out.push((pb[k] & 0x7F) as char);
-                k += 1;
-            }
-        } else {
-            out.push_str(part);
-        }
-        idx += 1;
+        out.push_str(part);
     }
     out
 }

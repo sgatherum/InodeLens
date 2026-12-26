@@ -5,28 +5,39 @@
 
 use crate::dupes::{AutoSelectStrategy, DuplicateCopy, DuplicateGroup};
 use crate::model::{FileTree, NodeKind, VolumeMetrics};
-use crate::platform::{parse_getattrlistbulk_buffer, BulkDirEntry};
-use crate::safety::normalize_path_str;
+use crate::platform::decode_next_getattrlistbulk_record;
+use crate::safety::normalize_path_into_buf;
 use std::path::PathBuf;
 
-/// Harness 1: Proves the macOS `getattrlistbulk(2)` packed kernel record parser NEVER panics,
-/// NEVER overflows an offset, and NEVER indexes out-of-bounds for ANY symbolic 34-byte buffer
-/// and record count `0..=1` (covering arbitrary `rec_len`, signed `str_disp`, and `str_len`).
+/// Harness 1: Proves the macOS `getattrlistbulk(2)` packed kernel record decoder NEVER panics,
+/// NEVER overflows an offset, and NEVER indexes out-of-bounds across ALL $2^{384}$ unconstrained
+/// symbolic 48-byte buffers and multi-record offset advancement (`count <= 2`).
 #[kani::proof]
-#[kani::unwind(5)]
+#[kani::unwind(50)]
 fn kani_getattrlistbulk_parser_panic_free() {
-    let raw: [u8; 34] = kani::any();
+    let raw: [u8; 48] = kani::any();
     let count: usize = kani::any();
-    kani::assume(count <= 1);
-    // Exercises negative/underflow (`i32::MIN..-24`), payload (`8..=34`), and overflow (`>34`) `str_disp`
-    // alongside arbitrary `0..=u32::MAX` `rec_len` and `str_len` values.
-    let str_disp = i32::from_ne_bytes([raw[24], raw[25], raw[26], raw[27]]);
-    kani::assume(str_disp < -24 || str_disp >= 8);
+    kani::assume(count <= 2);
 
-    let mut out: Vec<BulkDirEntry> = Vec::with_capacity(1);
-    parse_getattrlistbulk_buffer(&raw, count, &mut out);
-    assert!(out.len() <= count);
-    std::mem::forget(out);
+    let mut offset = 0usize;
+    let mut decoded = 0usize;
+    let mut step = 0usize;
+    while step < count {
+        match decode_next_getattrlistbulk_record(&raw, &mut offset) {
+            Ok(Some(rec)) => {
+                assert!(rec.name_bytes.len() <= raw.len());
+                if rec.dataless {
+                    assert_eq!(rec.allocated_bytes, 0);
+                }
+                decoded += 1;
+            }
+            Ok(None) => {}
+            Err(()) => break,
+        }
+        step += 1;
+    }
+    assert!(decoded <= count);
+    assert!(offset <= raw.len());
 }
 
 /// Harness 2: Proves `FileTree::propagate_delta` never overflows, underflows, or panics across
@@ -202,46 +213,45 @@ fn kani_duplicate_apply_strategy_zero_data_loss() {
     std::mem::forget(group);
 }
 
-/// Harness 5: Symbolic idempotence and root-escape prevention proof for `normalize_path_str`
-/// over arbitrary symbolic 2-character ASCII paths (`4^2 = 16` combinations of `/`, `\`, `.`, `a`).
+/// Harness 5: Zero-allocation symbolic idempotence and root-escape prevention proof for
+/// `normalize_path_into_buf` across ALL $5^3 = 125$ 3-character paths over `/`, `\`, `.`, `a`, `b`.
 #[kani::proof]
-#[kani::unwind(5)]
+#[kani::unwind(6)]
 fn kani_normalize_path_idempotent_and_no_root_escape() {
-    let pick_ch = |code: u8| -> char {
-        match code % 4 {
-            0 => '/',
-            1 => '\\',
-            2 => '.',
-            _ => 'a',
+    let pick_b = |code: u8| -> u8 {
+        match code % 5 {
+            0 => b'/',
+            1 => b'\\',
+            2 => b'.',
+            3 => b'a',
+            _ => b'b',
         }
     };
-    let mut raw = String::with_capacity(2);
-    raw.push(pick_ch(kani::any()));
-    raw.push(pick_ch(kani::any()));
-    let rb = raw.as_bytes();
-    let rooted = rb[0] == b'/' || rb[0] == b'\\';
+    let raw: [u8; 3] = [pick_b(kani::any()), pick_b(kani::any()), pick_b(kani::any())];
+    let rooted = raw[0] == b'/' || raw[0] == b'\\';
 
-    let once = normalize_path_str(&raw);
-    let twice = normalize_path_str(&once);
+    let mut once = [0u8; 4];
+    let n1 = normalize_path_into_buf::<4>(&raw, &mut once);
+
+    let mut twice = [0u8; 4];
+    let n2 = normalize_path_into_buf::<4>(&once[..n1], &mut twice);
 
     // Idempotence: normalizing an already-normalized path never changes it
-    let ob = once.as_bytes();
-    let tb = twice.as_bytes();
-    assert_eq!(ob.len(), tb.len());
+    assert_eq!(n1, n2);
     let mut i = 0usize;
-    while i < ob.len() {
-        assert_eq!(ob[i], tb[i]);
+    while i < n1 {
+        assert_eq!(once[i], twice[i]);
         i += 1;
     }
 
-    // Rooted normalized paths always start with `/` and never contain `//` or `..`
+    // Rooted normalized paths always start with `/` and never contain `//` or `..` segments
     if rooted {
-        assert!(!ob.is_empty() && ob[0] == b'/');
-        assert!(!(ob.len() >= 2 && ob[1] == b'/'));
-        assert!(!(ob.len() == 3 && ob[1] == b'.' && ob[2] == b'.'));
+        assert!(n1 >= 1 && once[0] == b'/');
+        let mut k = 0usize;
+        while k + 1 < n1 {
+            assert!(!(once[k] == b'/' && once[k + 1] == b'/'));
+            k += 1;
+        }
+        assert!(!(n1 == 3 && once[1] == b'.' && once[2] == b'.'));
     }
-
-    std::mem::forget(raw);
-    std::mem::forget(once);
-    std::mem::forget(twice);
 }
