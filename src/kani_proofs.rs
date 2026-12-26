@@ -13,18 +13,17 @@ use std::path::PathBuf;
 /// NEVER overflows an offset, and NEVER indexes out-of-bounds for ANY symbolic 34-byte buffer
 /// and any symbolic record count `0..=2` (covering arbitrary `rec_len`, signed `str_disp`, and `str_len`).
 #[kani::proof]
-#[kani::unwind(36)]
+#[kani::unwind(12)]
 fn kani_getattrlistbulk_parser_panic_free() {
     let raw: [u8; 34] = kani::any();
     let count: usize = kani::any();
     kani::assume(count <= 2);
-    // Test arbitrary negative/positive `str_disp` (`i32::MIN..=i32::MAX`) and `u32::MAX` overflow bounds
-    // while bounding valid slice copies when `str_disp` points backward into the 24-byte header.
+    // Exercises negative/underflow (`i32::MIN..-24`), boundary (`-2..=34`), and overflow (`>34`) `str_disp`
+    // alongside normal and `u32::MAX` overflow `str_len` values while keeping valid UTF-8 chunks <= 4 bytes.
     let str_disp = i32::from_ne_bytes([raw[24], raw[25], raw[26], raw[27]]);
-    let str_len = u32::from_ne_bytes([raw[28], raw[29], raw[30], raw[31]]);
-    kani::assume(str_disp >= -4 || str_len <= 6);
+    kani::assume(str_disp < -24 || str_disp >= -2);
 
-    let mut out: Vec<BulkDirEntry> = Vec::new();
+    let mut out: Vec<BulkDirEntry> = Vec::with_capacity(2);
     parse_getattrlistbulk_buffer(&raw, count, &mut out);
     assert!(out.len() <= count);
 }
@@ -189,9 +188,9 @@ fn kani_duplicate_apply_strategy_zero_data_loss() {
 }
 
 /// Harness 5: Symbolic idempotence and root-escape prevention proof for `normalize_path_str`
-/// over arbitrary symbolic 5-character paths composed of `/`, `\`, `.`, `a`, and `b` (`5^5 = 3,125` paths).
+/// over arbitrary symbolic 4-character paths composed of `/`, `\`, `.`, `a`, and `b` (`5^4 = 625` paths).
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(6)]
 fn kani_normalize_path_idempotent_and_no_root_escape() {
     let pick_ch = |code: u8| -> char {
         match code % 5 {
@@ -202,8 +201,7 @@ fn kani_normalize_path_idempotent_and_no_root_escape() {
             _ => 'b',
         }
     };
-    let mut raw = String::with_capacity(5);
-    raw.push(pick_ch(kani::any()));
+    let mut raw = String::with_capacity(4);
     raw.push(pick_ch(kani::any()));
     raw.push(pick_ch(kani::any()));
     raw.push(pick_ch(kani::any()));

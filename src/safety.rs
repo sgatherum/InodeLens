@@ -26,7 +26,7 @@ impl SafetyVerdict {
 pub fn normalize_path_str(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let rooted = matches!(bytes.first(), Some(b'/' | b'\\'));
-    let mut parts: Vec<&str> = Vec::new();
+    let mut parts: Vec<&str> = Vec::with_capacity((bytes.len() / 2) + 2);
     let mut seg_start = 0usize;
     let mut i = 0usize;
     while i <= bytes.len() {
