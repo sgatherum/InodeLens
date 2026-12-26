@@ -2,7 +2,7 @@
 
 Fast, zero-telemetry whole-filesystem storage analyzer and manager for macOS & CLI, written in native Rust (`eframe`/`egui`).
 
-**Zero network calls · Zero telemetry or ad profiling · Zero API keys or secrets**
+**Zero network calls · Zero ads and Zero profiling**
 
 ![InodeLens Sunburst Explorer & Smart Block Explainer Tooltip](docs/screenshots/02-sunburst-block-tooltip.png)
 
