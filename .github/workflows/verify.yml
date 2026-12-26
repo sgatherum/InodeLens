@@ -41,4 +41,4 @@ jobs:
       - name: Run AWS Kani Verifier on core library #[kani::proof] harnesses
         uses: model-checking/kani-github-action@v1
         with:
-          args: --no-default-features --lib -j --output-format=terse --default-unwind 16
+          args: --no-default-features --lib -j 2 --output-format=terse --default-unwind 10

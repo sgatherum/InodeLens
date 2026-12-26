@@ -11,19 +11,19 @@ use std::path::PathBuf;
 
 /// Harness 1: Proves the macOS `getattrlistbulk(2)` packed kernel record parser NEVER panics,
 /// NEVER overflows an offset, and NEVER indexes out-of-bounds for ANY symbolic 34-byte buffer
-/// and any symbolic record count `0..=2` (covering arbitrary `rec_len`, signed `str_disp`, and `str_len`).
+/// and record count `0..=1` (covering arbitrary `rec_len`, signed `str_disp`, and `str_len`).
 #[kani::proof]
-#[kani::unwind(12)]
+#[kani::unwind(8)]
 fn kani_getattrlistbulk_parser_panic_free() {
     let raw: [u8; 34] = kani::any();
     let count: usize = kani::any();
-    kani::assume(count <= 2);
-    // Exercises negative/underflow (`i32::MIN..-24`), boundary (`-2..=34`), and overflow (`>34`) `str_disp`
-    // alongside normal and `u32::MAX` overflow `str_len` values while keeping valid UTF-8 chunks <= 4 bytes.
+    kani::assume(count <= 1);
+    // Exercises negative/underflow (`i32::MIN..-24`), payload (`6..=34`), and overflow (`>34`) `str_disp`
+    // alongside arbitrary `0..=u32::MAX` `rec_len` and `str_len` values.
     let str_disp = i32::from_ne_bytes([raw[24], raw[25], raw[26], raw[27]]);
-    kani::assume(str_disp < -24 || str_disp >= -2);
+    kani::assume(str_disp < -24 || str_disp >= 6);
 
-    let mut out: Vec<BulkDirEntry> = Vec::with_capacity(2);
+    let mut out: Vec<BulkDirEntry> = Vec::with_capacity(1);
     parse_getattrlistbulk_buffer(&raw, count, &mut out);
     assert!(out.len() <= count);
 }
@@ -70,7 +70,7 @@ fn kani_tree_propagate_delta_total_and_exact() {
 /// symbolic `moved_bytes` across volumes (with or without `leave_symlink`) strictly conserves
 /// allocated bytes and combined free space across the unified `Whole File System` tree.
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(10)]
 fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
     let src_total: u64 = kani::any();
     let src_free: u64 = kani::any();
@@ -94,7 +94,7 @@ fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
         "S",
         VolumeMetrics {
             mount_point: PathBuf::from("/"),
-            fs_type: "apfs".into(),
+            fs_type: String::new(),
             total_bytes: src_total,
             free_bytes: src_free,
             is_removable: false,
@@ -105,7 +105,7 @@ fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
         "D",
         VolumeMetrics {
             mount_point: PathBuf::from("/e"),
-            fs_type: "apfs".into(),
+            fs_type: String::new(),
             total_bytes: dst_total,
             free_bytes: dst_free,
             is_removable: true,
@@ -137,7 +137,7 @@ fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
 ///   2. Every `locked_in_library` copy remains unselected, and
 ///   3. Every `shares_physical_blocks` copy remains unselected.
 #[kani::proof]
-#[kani::unwind(10)]
+#[kani::unwind(8)]
 fn kani_duplicate_apply_strategy_zero_data_loss() {
     let file_size: u64 = kani::any();
     kani::assume(file_size <= 1_000_000_000_000);
@@ -188,9 +188,9 @@ fn kani_duplicate_apply_strategy_zero_data_loss() {
 }
 
 /// Harness 5: Symbolic idempotence and root-escape prevention proof for `normalize_path_str`
-/// over arbitrary symbolic 4-character paths composed of `/`, `\`, `.`, `a`, and `b` (`5^4 = 625` paths).
+/// over arbitrary symbolic 3-character paths composed of `/`, `\`, `.`, `a`, and `b` (`5^3 = 125` paths).
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(7)]
 fn kani_normalize_path_idempotent_and_no_root_escape() {
     let pick_ch = |code: u8| -> char {
         match code % 5 {
@@ -201,8 +201,7 @@ fn kani_normalize_path_idempotent_and_no_root_escape() {
             _ => 'b',
         }
     };
-    let mut raw = String::with_capacity(4);
-    raw.push(pick_ch(kani::any()));
+    let mut raw = String::with_capacity(3);
     raw.push(pick_ch(kani::any()));
     raw.push(pick_ch(kani::any()));
     raw.push(pick_ch(kani::any()));

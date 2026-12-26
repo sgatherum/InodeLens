@@ -125,31 +125,31 @@ impl DuplicateGroup {
             }
         };
 
-        // Recompute `shares_physical_blocks` relative to kept items so we don't mark zero-gain clones!
-        let mut kept_inodes: Vec<(u64, u64)> = Vec::new();
-        let mut kept_clones: Vec<(u64, u64)> = Vec::new();
-        for (i, c) in self.copies.iter().enumerate() {
-            if i == keeper_idx || c.locked_in_library {
-                if c.ino != 0 && !kept_inodes.contains(&(c.dev, c.ino)) {
-                    kept_inodes.push((c.dev, c.ino));
-                }
-                if let Some(cid) = c.apfs_clone_id {
-                    if !kept_clones.contains(&(c.dev, cid)) {
-                        kept_clones.push((c.dev, cid));
+        // Recompute `shares_physical_blocks` relative to kept items (zero heap allocations).
+        let n = self.copies.len();
+        for i in 0..n {
+            let is_kept = i == keeper_idx || self.copies[i].locked_in_library;
+            if is_kept {
+                self.copies[i].selected = false;
+                self.copies[i].shares_physical_blocks = false;
+            } else {
+                let dev = self.copies[i].dev;
+                let ino = self.copies[i].ino;
+                let cid = self.copies[i].apfs_clone_id;
+                let mut shares = false;
+                for k in 0..n {
+                    if k == keeper_idx || self.copies[k].locked_in_library {
+                        let kc = &self.copies[k];
+                        let same_ino = ino != 0 && kc.ino == ino && kc.dev == dev;
+                        let same_clone = cid.is_some() && kc.apfs_clone_id == cid && kc.dev == dev;
+                        if same_ino || same_clone {
+                            shares = true;
+                            break;
+                        }
                     }
                 }
-            }
-        }
-
-        for (i, c) in self.copies.iter_mut().enumerate() {
-            if i == keeper_idx || c.locked_in_library {
-                c.selected = false;
-                c.shares_physical_blocks = false;
-            } else {
-                let shares_ino = c.ino != 0 && kept_inodes.contains(&(c.dev, c.ino));
-                let shares_clone = c.apfs_clone_id.is_some_and(|cid| kept_clones.contains(&(c.dev, cid)));
-                c.shares_physical_blocks = shares_ino || shares_clone;
-                c.selected = !c.shares_physical_blocks;
+                self.copies[i].shares_physical_blocks = shares;
+                self.copies[i].selected = !shares;
             }
         }
     }
