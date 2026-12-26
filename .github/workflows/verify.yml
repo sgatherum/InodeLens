@@ -14,11 +14,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux GUI/dialog build headers (for rfd/eframe compilation)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev
-
       - name: Install Lean 4 toolchain via elan
         run: |
           TOOLCHAIN="$(tr -d '[:space:]' < proofs/lean-toolchain)"
@@ -32,7 +27,7 @@ jobs:
         run: ./verify-proofs.sh
 
       - name: Run Rust unit tests, 1,280 proptest fuzz cases & live Lean 4 differential oracle
-        run: cargo test -- --nocapture
+        run: cargo test --no-default-features -- --nocapture
 
   kani-rust-model-checking:
     name: AWS Kani Bit-Exact Rust MIR Model Checking (5 Harnesses)
@@ -41,12 +36,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install system headers for crate graph compilation
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev
-
-      - name: Run AWS Kani Verifier on all #[kani::proof] harnesses
+      - name: Run AWS Kani Verifier on core library #[kani::proof] harnesses
         uses: model-checking/kani-github-action@v1
         with:
-          args: --lib
+          args: --no-default-features --lib

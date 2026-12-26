@@ -2,7 +2,7 @@
 name = "inodelens"
 version = "1.0.0"
 edition = "2021"
-description = "Fast, zero-telemetry whole-filesystem storage analyzer and manager in Rust"
+description = "Fast, whole-filesystem storage analyzer and manager in Rust"
 license = "MIT"
 
 [lib]
@@ -13,19 +13,23 @@ path = "src/lib.rs"
 name = "inodelens"
 path = "src/main.rs"
 
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "dep:rfd", "dep:png"]
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [dependencies]
-eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
-rfd = "0.15"
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"], optional = true }
+rfd = { version = "0.15", optional = true }
+png = { version = "0.18", optional = true }
 sysinfo = { version = "0.33", default-features = false, features = ["disk"] }
 trash = "5"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
-png = "0.18"
 
 [dev-dependencies]
 proptest = "1.6"
