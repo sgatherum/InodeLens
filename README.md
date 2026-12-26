@@ -1,6 +1,6 @@
 # InodeLens
 
-Fast, zero-telemetry whole-filesystem storage analyzer and manager for macOS & CLI, written in native Rust (`eframe`/`egui`).
+Fast, whole-filesystem storage analyzer and manager for macOS & CLI, written in native Rust (`eframe`/`egui`).
 
 **Zero network calls · Zero ads and Zero profiling**
 
