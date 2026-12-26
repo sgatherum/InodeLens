@@ -3,6 +3,7 @@
 /InodeLens.app/
 /*.dmg
 /bin/
+/proofs/.lake/
 
 # macOS & SMB metadata
 .DS_Store

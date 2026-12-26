@@ -1,0 +1,47 @@
+name: Verify (Lean 4 Proofs & Rust Tests)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lean4-formal-proofs:
+    name: Lean 4 Formal Verification (0 sorry)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Reject any custom axiom or sorry declarations
+        run: |
+          ! grep -rn '\bsorry\b' proofs/InodeLensProofs proofs/Main.lean
+          ! grep -rn '^\s*axiom\b' proofs/InodeLensProofs proofs/Main.lean
+
+      - name: Build & verify Lean 4 kernel proofs
+        uses: leanprover/lean-action@v1
+        with:
+          project-dir: proofs
+          auto-config: false
+          test: false
+
+      - name: Run verified theorem summary
+        working-directory: proofs
+        run: lake env lean --run Main.lean
+
+  rust-macos-tests:
+    name: Rust Unit Tests & Release Build (macOS Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run unit test suite
+        run: cargo test
+
+      - name: Build release binary
+        run: cargo build --release

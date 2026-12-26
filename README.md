@@ -132,6 +132,21 @@ Compare multiple folders or drives byte-for-byte (`exact size` → `64 KiB head+
 
 ---
 
+## Formal Verification (Lean 4)
+
+`InodeLens` includes a standalone, zero-dependency **Lean 4** formal verification package ([`proofs/`](proofs/README.md)) machine-checked in CI on every push (**zero `sorry`s, zero custom `axiom`s**):
+
+- **[`Safety.lean`](proofs/InodeLensProofs/Safety.lean)** → [`src/safety.rs`](src/safety.rs): Proves path-prefix partial order, unconditional `Forbidden` protection for `/` and `/Volumes/<disk>` mounts, **downward & upward ancestor closure** over protected OS/credential trees (deleting or moving a parent folder above `~/.ssh`, `~/Library/Keychains`, or `/System` is impossible), and **cycle-free move validation** (`isEqualOrUnder dst src = false`).
+- **[`TreeAccounting.lean`](proofs/InodeLensProofs/TreeAccounting.lean)** → [`src/model.rs`](src/model.rs): Proves non-negative clamped delta propagation, exact detach/attach round-trips, **whole-filesystem byte & free-space conservation** across cross-volume `Move` and `Move & Leave Symlink` operations, and `SmallFiles` bucket fold conservation.
+- **[`Deduplication.lean`](proofs/InodeLensProofs/Deduplication.lean)** → [`src/scanner.rs`](src/scanner.rs), [`src/dupes.rs`](src/dupes.rs): Proves **single-attribution sizing** for hardlinks and APFS clones (`k + 1` links to an extent of `B` bytes count as `B` bytes, never `(k + 1) * B`), **zero data-loss keeper retention** (at least one copy in every non-empty duplicate group always remains unselected), **creative library bundle locking** (`.photoslibrary`, `.fcpbundle`, `.logicx`, `.app`), and **zero-gain APFS clone exclusion**.
+- **[`UnusedConsolidation.lean`](proofs/InodeLensProofs/UnusedConsolidation.lean)** → [`src/unused.rs`](src/unused.rs): Proves soundness of `O(1)` max-timestamp dormant directory pruning, **non-overlapping byte bounds** for top-down subtree consolidation, and exact byte conservation across the 5-bucket **Storage Age Breakdown Bar**.
+
+```bash
+./verify-proofs.sh   # Verify all Lean 4 proofs locally via Lake
+```
+
+---
+
 ## Build & Package (macOS)
 
 ```bash
