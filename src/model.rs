@@ -539,7 +539,7 @@ impl FileTree {
         }
     }
 
-    /// Core live-tree relocation & cross-volume free-space accounting engine (directly verified by AWS Kani).
+    /// Core live-tree relocation & cross-volume free-space accounting engine.
     pub fn apply_relocation_to_anchor(
         &mut self,
         src_id: NodeId,
@@ -547,6 +547,56 @@ impl FileTree {
         left_symlink: bool,
     ) {
         if !self.is_alive(src_id) {
+            return;
+        }
+        // If destination lies within a scanned volume anchor, materialize intermediate folders
+        // and relocate directly into the resolved destination directory node.
+        if let Some((anchor_id, comps)) = dest {
+            if let Some((&leaf_name, dir_comps)) = comps.split_last() {
+                let mut cur = anchor_id;
+                for &dir_name in dir_comps {
+                    if let Some(existing) = self.find_child_by_name(cur, dir_name) {
+                        cur = existing;
+                    } else {
+                        let created = self.add_child(cur, dir_name, NodeKind::Directory, 0, 0);
+                        self.get_mut(created).flags |= FLAG_SCANNED;
+                        cur = created;
+                    }
+                }
+                if let Some(existing_leaf) = self.find_child_by_name(cur, leaf_name) {
+                    if existing_leaf != src_id {
+                        let _ = self.detach_node(existing_leaf, true);
+                    }
+                }
+                self.relocate_node_to_dir(src_id, cur, leaf_name, left_symlink);
+                return;
+            }
+        }
+
+        // Destination lies outside scanned volume anchors: detach from source volume (crediting free space)
+        // and optionally leave a 0-byte symlink at the original parent directory.
+        let src_parent = self.get(src_id).parent;
+        let src_name = self.get(src_id).name.clone();
+        if self.detach_node(src_id, true).is_some()
+            && left_symlink
+            && src_parent != NO_NODE
+            && self.is_alive(src_parent)
+        {
+            self.add_child(src_parent, &src_name, NodeKind::Symlink, 0, 0);
+        }
+    }
+
+    /// Relocates `src_id` directly under `dest_parent` as `leaf_name`, updating both ancestor chains,
+    /// crediting source volume free space, debiting destination volume free space, and optionally
+    /// leaving a 0-byte `Symlink` node at `src_parent` (directly verified by AWS Kani).
+    pub fn relocate_node_to_dir(
+        &mut self,
+        src_id: NodeId,
+        dest_parent: NodeId,
+        leaf_name: &str,
+        left_symlink: bool,
+    ) {
+        if !self.is_alive(src_id) || !self.is_alive(dest_parent) {
             return;
         }
         let src_parent = self.get(src_id).parent;
@@ -561,33 +611,14 @@ impl FileTree {
             self.add_child(src_parent, &src_name, NodeKind::Symlink, 0, 0);
         }
 
-        // If destination lies within a scanned volume anchor, materialize intermediate folders
-        // and attach a summary node at the destination so charts and free-space meters update immediately.
-        if let Some((anchor_id, comps)) = dest {
-            if let Some((&leaf_name, dir_comps)) = comps.split_last() {
-                let mut cur = anchor_id;
-                for &dir_name in dir_comps {
-                    if let Some(existing) = self.find_child_by_name(cur, dir_name) {
-                        cur = existing;
-                    } else {
-                        let created = self.add_child(cur, dir_name, NodeKind::Directory, 0, 0);
-                        self.get_mut(created).flags |= FLAG_SCANNED;
-                        cur = created;
-                    }
-                }
-                if let Some(existing_leaf) = self.find_child_by_name(cur, leaf_name) {
-                    let _ = self.detach_node(existing_leaf, true);
-                }
-                let inserted =
-                    self.add_child_propagated(cur, leaf_name, src_kind, moved_size, moved_files);
-                self.record_activity(inserted, src_last_activity);
-                self.get_mut(inserted).flags |= FLAG_SCANNED;
+        let inserted =
+            self.add_child_propagated(dest_parent, leaf_name, src_kind, moved_size, moved_files);
+        self.record_activity(inserted, src_last_activity);
+        self.get_mut(inserted).flags |= FLAG_SCANNED;
 
-                if let Some(vid) = self.owning_volume(inserted) {
-                    if let Some(vm) = self.volume_metrics.get_mut(&vid) {
-                        vm.free_bytes = vm.free_bytes.saturating_sub(moved_size);
-                    }
-                }
+        if let Some(vid) = self.owning_volume(inserted) {
+            if let Some(vm) = self.volume_metrics.get_mut(&vid) {
+                vm.free_bytes = vm.free_bytes.saturating_sub(moved_size);
             }
         }
     }
