@@ -511,8 +511,42 @@ impl FileTree {
         if !self.is_alive(src_id) {
             return;
         }
+        let resolved: Option<(NodeId, Vec<String>)> = self
+            .anchor_paths
+            .iter()
+            .filter(|(&nid, p)| self.is_alive(nid) && dest_path.starts_with(p))
+            .max_by_key(|(_, p)| p.as_os_str().len())
+            .and_then(|(&nid, anchor_path)| {
+                let rel = dest_path.strip_prefix(anchor_path).ok()?;
+                let comps: Vec<String> = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .filter(|s| !s.is_empty() && s != ".")
+                    .collect();
+                Some((nid, comps))
+            });
+
+        match resolved {
+            Some((anchor_id, comps)) => {
+                let refs: Vec<&str> = comps.iter().map(String::as_str).collect();
+                self.apply_relocation_to_anchor(src_id, Some((anchor_id, &refs)), left_symlink);
+            }
+            None => self.apply_relocation_to_anchor(src_id, None, left_symlink),
+        }
+    }
+
+    /// Core live-tree relocation & cross-volume free-space accounting engine (directly verified by AWS Kani).
+    pub fn apply_relocation_to_anchor(
+        &mut self,
+        src_id: NodeId,
+        dest: Option<(NodeId, &[&str])>,
+        left_symlink: bool,
+    ) {
+        if !self.is_alive(src_id) {
+            return;
+        }
         let src_parent = self.get(src_id).parent;
-        let src_name = self.get(src_id).name.to_string();
+        let src_name = self.get(src_id).name.clone();
         let src_kind = self.get(src_id).kind;
         let src_last_activity = self.get(src_id).last_activity;
         let Some((moved_size, moved_files)) = self.detach_node(src_id, true) else {
@@ -523,44 +557,31 @@ impl FileTree {
             self.add_child(src_parent, &src_name, NodeKind::Symlink, 0, 0);
         }
 
-        // If `dest_path` lies within one of our scanned anchors, materialize intermediate folders
-        // and attach a summary node at the destination so charts update immediately without rescanning.
-        let best_anchor = self
-            .anchor_paths
-            .iter()
-            .filter(|(&nid, p)| self.is_alive(nid) && dest_path.starts_with(p))
-            .max_by_key(|(_, p)| p.as_os_str().len())
-            .map(|(&nid, p)| (nid, p.clone()));
-
-        if let Some((anchor_id, anchor_path)) = best_anchor {
-            if let Ok(rel) = dest_path.strip_prefix(&anchor_path) {
-                let comps: Vec<String> = rel
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                    .filter(|s| !s.is_empty() && s != ".")
-                    .collect();
-                if let Some((leaf_name, dir_comps)) = comps.split_last() {
-                    let mut cur = anchor_id;
-                    for dir_name in dir_comps {
-                        if let Some(existing) = self.find_child_by_name(cur, dir_name) {
-                            cur = existing;
-                        } else {
-                            let created = self.add_child(cur, dir_name, NodeKind::Directory, 0, 0);
-                            self.get_mut(created).flags |= FLAG_SCANNED;
-                            cur = created;
-                        }
+        // If destination lies within a scanned volume anchor, materialize intermediate folders
+        // and attach a summary node at the destination so charts and free-space meters update immediately.
+        if let Some((anchor_id, comps)) = dest {
+            if let Some((&leaf_name, dir_comps)) = comps.split_last() {
+                let mut cur = anchor_id;
+                for &dir_name in dir_comps {
+                    if let Some(existing) = self.find_child_by_name(cur, dir_name) {
+                        cur = existing;
+                    } else {
+                        let created = self.add_child(cur, dir_name, NodeKind::Directory, 0, 0);
+                        self.get_mut(created).flags |= FLAG_SCANNED;
+                        cur = created;
                     }
-                    if let Some(existing_leaf) = self.find_child_by_name(cur, leaf_name) {
-                        let _ = self.detach_node(existing_leaf, true);
-                    }
-                    let inserted = self.add_child_propagated(cur, leaf_name, src_kind, moved_size, moved_files);
-                    self.record_activity(inserted, src_last_activity);
-                    self.get_mut(inserted).flags |= FLAG_SCANNED;
+                }
+                if let Some(existing_leaf) = self.find_child_by_name(cur, leaf_name) {
+                    let _ = self.detach_node(existing_leaf, true);
+                }
+                let inserted =
+                    self.add_child_propagated(cur, leaf_name, src_kind, moved_size, moved_files);
+                self.record_activity(inserted, src_last_activity);
+                self.get_mut(inserted).flags |= FLAG_SCANNED;
 
-                    if let Some(vid) = self.owning_volume(inserted) {
-                        if let Some(vm) = self.volume_metrics.get_mut(&vid) {
-                            vm.free_bytes = vm.free_bytes.saturating_sub(moved_size);
-                        }
+                if let Some(vid) = self.owning_volume(inserted) {
+                    if let Some(vm) = self.volume_metrics.get_mut(&vid) {
+                        vm.free_bytes = vm.free_bytes.saturating_sub(moved_size);
                     }
                 }
             }

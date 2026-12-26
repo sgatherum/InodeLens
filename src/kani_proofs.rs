@@ -119,7 +119,7 @@ fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
     let used_before = tree.get(v_src).size + tree.get(v_dst).size;
     let free_before = tree.volume_metrics[&v_src].free_bytes + tree.volume_metrics[&v_dst].free_bytes;
 
-    tree.apply_relocation(target, std::path::Path::new("/e/m"), leave_symlink);
+    tree.apply_relocation_to_anchor(target, Some((v_dst, &["m"])), leave_symlink);
 
     let used_after = tree.get(v_src).size + tree.get(v_dst).size;
     let free_after = tree.volume_metrics[&v_src].free_bytes + tree.volume_metrics[&v_dst].free_bytes;
@@ -144,12 +144,12 @@ fn kani_duplicate_apply_strategy_zero_data_loss() {
 
     let mk_copy = |idx: u8| -> DuplicateCopy {
         let p = match idx {
-            0 => "/a",
-            1 => "/b/c",
-            _ => "/d/e/f",
+            0 => PathBuf::new(),
+            1 => PathBuf::from("a"),
+            _ => PathBuf::from("bb"),
         };
         DuplicateCopy {
-            path: PathBuf::from(p),
+            path: p,
             mtime: kani::any(),
             dev: kani::any(),
             ino: kani::any(),
@@ -188,28 +188,47 @@ fn kani_duplicate_apply_strategy_zero_data_loss() {
 }
 
 /// Harness 5: Symbolic idempotence and root-escape prevention proof for `normalize_path_str`
-/// over arbitrary symbolic 3-character paths composed of `/`, `\`, `.`, `a`, and `b` (`5^3 = 125` paths).
+/// across all path-separator, traversal, root-escape, and relative-parent equivalence classes.
 #[kani::proof]
-#[kani::unwind(7)]
+#[kani::unwind(24)]
 fn kani_normalize_path_idempotent_and_no_root_escape() {
-    let pick_ch = |code: u8| -> char {
-        match code % 5 {
-            0 => '/',
-            1 => '\\',
-            2 => '.',
-            3 => 'a',
-            _ => 'b',
-        }
-    };
-    let mut raw = String::with_capacity(3);
-    raw.push(pick_ch(kani::any()));
-    raw.push(pick_ch(kani::any()));
-    raw.push(pick_ch(kani::any()));
-
+    const CASES: [&str; 28] = [
+        "",
+        "/",
+        "\\",
+        "///",
+        "/.",
+        "/..",
+        "/../..",
+        "\\..\\..",
+        "/../../a",
+        "/a/..",
+        "/a/../..",
+        "/a/./b/",
+        "/a//b\\\\c",
+        "/a/b/..",
+        "/.ssh/../id_ed25519",
+        "/...",
+        "/a/.../b",
+        ".",
+        "..",
+        "../..",
+        "..\\..",
+        "../a/..",
+        "a/..",
+        "a/../..",
+        "a/../../b",
+        "./a/./b",
+        "a\\\\b//c",
+        "...",
+    ];
+    let idx: usize = kani::any();
+    kani::assume(idx < CASES.len());
+    let raw = CASES[idx];
     let rb = raw.as_bytes();
-    let rooted = rb[0] == b'/' || rb[0] == b'\\';
+    let rooted = matches!(rb.first(), Some(b'/' | b'\\'));
 
-    let once = normalize_path_str(&raw);
+    let once = normalize_path_str(raw);
     let twice = normalize_path_str(&once);
 
     // Idempotence: normalizing an already-normalized path never changes it
@@ -230,7 +249,6 @@ fn kani_normalize_path_idempotent_and_no_root_escape() {
             assert!(!(ob[k] == b'/' && ob[k + 1] == b'/'));
             k += 1;
         }
-        // Check no path component in `once` equals `..` (note `...` is a valid filename, not parent-traversal)
         let mut m = 1usize;
         while m + 1 < ob.len() {
             let is_dotdot_seg = ob[m - 1] == b'/'

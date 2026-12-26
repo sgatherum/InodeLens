@@ -38,7 +38,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run AWS Kani Verifier on core library #[kani::proof] harnesses
+      - name: Install AWS Kani Verifier & verify first harness
         uses: model-checking/kani-github-action@v1
         with:
-          args: --no-default-features --lib -j 2 --output-format=terse --default-unwind 10
+          args: --no-default-features --lib --harness kani_tree_propagate_delta_total_and_exact
+
+      - name: Verify remaining 4 #[kani::proof] Rust MIR harnesses sequentially
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          for h in \
+            kani_cross_volume_relocation_conserves_bytes_and_free_space \
+            kani_duplicate_apply_strategy_zero_data_loss \
+            kani_normalize_path_idempotent_and_no_root_escape \
+            kani_getattrlistbulk_parser_panic_free
+          do
+            echo "=== Verifying $h ==="
+            cargo kani --no-default-features --lib --harness "$h"
+          done
