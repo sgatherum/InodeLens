@@ -14,21 +14,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Reject any custom axiom or sorry declarations
+      - name: Install Lean 4 toolchain via elan
         run: |
-          ! grep -rn '\bsorry\b' proofs/InodeLensProofs proofs/Main.lean
-          ! grep -rn '^\s*axiom\b' proofs/InodeLensProofs proofs/Main.lean
+          TOOLCHAIN="$(tr -d '[:space:]' < proofs/lean-toolchain)"
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain "$TOOLCHAIN"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Build & verify Lean 4 kernel proofs
-        uses: leanprover/lean-action@v1
-        with:
-          project-dir: proofs
-          auto-config: false
-          test: false
-
-      - name: Run verified theorem summary
-        working-directory: proofs
-        run: lake env lean --run Main.lean
+      - name: Run zero-sorry check & Lean 4 kernel verification
+        run: ./verify-proofs.sh
 
   rust-macos-tests:
     name: Rust Unit Tests & Release Build (macOS Apple Silicon)
@@ -40,7 +33,7 @@ jobs:
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run unit test suite
+      - name: Run unit test suite (including embedded Lean 4 invariant audit)
         run: cargo test
 
       - name: Build release binary

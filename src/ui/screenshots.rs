@@ -46,7 +46,7 @@ pub struct ScreenshotDirectorApp {
     show_floating_tooltip: Option<(NodeId, String, u64, u64, Pos2)>,
 }
 
-const SCENE_FILES: [&str; 8] = [
+const SCENE_FILES: [&str; 9] = [
     "01-launchpad-volumes.png",
     "02-sunburst-block-tooltip.png",
     "03-treemap-context-menu.png",
@@ -55,6 +55,7 @@ const SCENE_FILES: [&str; 8] = [
     "06-move-and-symlink-config.png",
     "07-exact-duplicates.png",
     "08-search-and-largest.png",
+    "09-lean4-formal-proofs.png",
 ];
 
 impl ScreenshotDirectorApp {
@@ -234,13 +235,22 @@ impl ScreenshotDirectorApp {
             }
 
             // Scene 8: Global Search & Top Largest Files / Folders (`🔎 Search & Largest`)
-            _ => {
+            7 => {
                 self.ensure_showcase_session();
                 self.app.active_tab = WorkspaceTab::SearchAndTop;
                 self.app.action_queue.clear();
                 self.app.search_ws.query.clear();
                 self.app.search_ws.min_size_mb = 250;
                 self.app.search_ws.kind_filter = super::panels::SearchKindFilter::All;
+            }
+
+            // Scene 9: Embedded Lean 4 Formal Proofs & Live Invariant Audit (`✓ Proofs`)
+            _ => {
+                self.ensure_showcase_session();
+                self.app.active_tab = WorkspaceTab::FormalProofs;
+                self.app.action_queue.clear();
+                self.app.proofs_ws.domain_filter = None;
+                self.app.proofs_ws.active_source_domain = crate::proofs::ProofDomain::Safety;
             }
         }
     }

@@ -19,6 +19,7 @@ use crate::model::{
     NodeKind, NO_NODE,
 };
 use crate::platform::{self, DiscoveredVolume};
+use crate::proofs::{self, ProofAuditReport, ProofDomain};
 use crate::reclaim::{self, ReclaimCategory, ReclaimHit};
 use crate::safety::{SafetyPolicy, SafetyVerdict};
 use crate::unused::{self, UnusedFilter, UnusedQuery, UnusedReport, UnusedSort};
@@ -1570,6 +1571,350 @@ impl DuplicatesWorkspaceState {
 }
 
 // ============================================================================
+// Tab 5: Embedded Lean 4 Formal Verification & Live Invariant Audit Workspace
+// ============================================================================
+
+pub struct ProofsWorkspaceState {
+    pub domain_filter: Option<ProofDomain>,
+    pub active_source_domain: ProofDomain,
+    pub audit: ProofAuditReport,
+    pub lake_running: bool,
+    pub lake_result: Option<Arc<std::sync::Mutex<Option<Result<String, String>>>>>,
+}
+
+impl Default for ProofsWorkspaceState {
+    fn default() -> Self {
+        Self {
+            domain_filter: None,
+            active_source_domain: ProofDomain::Safety,
+            audit: proofs::run_live_invariant_audit(),
+            lake_running: false,
+            lake_result: None,
+        }
+    }
+}
+
+impl ProofsWorkspaceState {
+    pub fn show(&mut self, ui: &mut Ui, theme: &Theme) {
+        if self.lake_running {
+            ui.ctx().request_repaint();
+            if let Some(slot) = &self.lake_result {
+                if slot.lock().unwrap().is_some() {
+                    self.lake_running = false;
+                }
+            }
+        }
+
+        // Top Formal Verification Banner & Live Audit Summary
+        egui::Frame::new()
+            .fill(theme.bg_panel)
+            .stroke(Stroke::new(1.2_f32, theme.border))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let text_max_w = (ui.available_width() - 370.0).max(260.0);
+                    ui.vertical(|ui| {
+                        ui.set_max_width(text_max_w);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "◈ Lean 4 Formal Verification Suite ({} Theorems)",
+                                    proofs::THEOREMS.len()
+                                ))
+                                .size(15.5)
+                                .strong()
+                                .color(theme.text_primary),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · 0 sorry · 0 custom axioms",
+                                    proofs::LEAN_TOOLCHAIN.trim()
+                                ))
+                                .font(font_mono(11.0))
+                                .color(theme.success),
+                            );
+                        });
+                        ui.label(
+                            RichText::new(
+                                "Safety guardrails, cross-volume Move & Symlink byte conservation, APFS clone deduplication, and unused subtree pruning are formally proved in Lean 4 and embedded in this build.",
+                            )
+                            .size(12.0)
+                            .color(theme.text_secondary),
+                        );
+                    });
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let has_lake = proofs::find_lake_binary().is_some();
+                        if self.lake_running {
+                            ui.label(
+                                RichText::new("⚙ Running Lean 4 kernel (lake build)…")
+                                    .size(12.0)
+                                    .color(theme.accent),
+                            );
+                        } else if ui
+                            .add_enabled(
+                                has_lake,
+                                egui::Button::new("⚙ Verify with Lean 4 Kernel (lake)"),
+                            )
+                            .on_hover_text(if has_lake {
+                                "Stages embedded .lean modules and executes 'lake build' with the local Lean 4 kernel"
+                            } else {
+                                "Install elan/lake locally to run the external Lean 4 kernel directly from the app"
+                            })
+                            .clicked()
+                        {
+                            let slot = Arc::new(std::sync::Mutex::new(None));
+                            let slot_bg = slot.clone();
+                            self.lake_result = Some(slot);
+                            self.lake_running = true;
+                            std::thread::Builder::new()
+                                .name("inodelens-lake-verify".into())
+                                .spawn(move || {
+                                    let res = proofs::run_lean_kernel_verification();
+                                    *slot_bg.lock().unwrap() = Some(res);
+                                })
+                                .ok();
+                        }
+
+                        if ui
+                            .button("↻ Re-Run Invariant Audit")
+                            .on_hover_text("Re-executes live Rust invariant checks mirroring the 4 Lean 4 modules")
+                            .clicked()
+                        {
+                            self.audit = proofs::run_live_invariant_audit();
+                        }
+                    });
+                });
+
+                ui.add_space(8.0);
+                // Live Invariant Self-Audit Status Strip
+                ui.horizontal_wrapped(|ui| {
+                    let badge_col = if self.audit.all_passed {
+                        theme.success
+                    } else {
+                        theme.danger
+                    };
+                    ui.label(
+                        RichText::new(format!(
+                            "● Live Invariant Audit: {}/{} PASS ({} µs)",
+                            self.audit.checks.iter().filter(|c| c.passed).count(),
+                            self.audit.checks.len(),
+                            self.audit.elapsed_micros
+                        ))
+                        .size(11.8)
+                        .strong()
+                        .color(badge_col),
+                    );
+                    for chk in &self.audit.checks {
+                        let mark = if chk.passed { "●" } else { "✕" };
+                        let short = chk.name.split(':').next().unwrap_or(chk.name);
+                        ui.label(
+                            RichText::new(format!("· {mark} {short}"))
+                                .size(11.2)
+                                .color(if chk.passed {
+                                    theme.text_secondary
+                                } else {
+                                    theme.danger
+                                }),
+                        )
+                        .on_hover_text(&chk.detail);
+                    }
+                });
+
+                if let Some(slot) = &self.lake_result {
+                    if let Some(res) = &*slot.lock().unwrap() {
+                        ui.add_space(6.0);
+                        match res {
+                            Ok(msg) => {
+                                ui.colored_label(theme.success, format!("✓ {msg}"));
+                            }
+                            Err(err) => {
+                                ui.colored_label(theme.warning, err);
+                            }
+                        }
+                    }
+                }
+
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(4.0);
+
+                // Proof Domain Filter Pills
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Proof Domain:").strong().size(12.0));
+                    if ui
+                        .selectable_label(
+                            self.domain_filter.is_none(),
+                            format!("All Theorems ({})", proofs::THEOREMS.len()),
+                        )
+                        .clicked()
+                    {
+                        self.domain_filter = None;
+                    }
+                    for dom in ProofDomain::ALL {
+                        let cnt = proofs::THEOREMS.iter().filter(|t| t.domain == dom).count();
+                        if ui
+                            .selectable_label(
+                                self.domain_filter == Some(dom),
+                                format!("{} ({cnt})", dom.title()),
+                            )
+                            .clicked()
+                        {
+                            self.domain_filter = Some(dom);
+                            self.active_source_domain = dom;
+                        }
+                    }
+                });
+            });
+
+        ui.add_space(8.0);
+
+        // Two-Column Split: Left = Verified Theorem Cards | Right = Embedded Lean 4 Source Viewer
+        let avail = ui.available_rect_before_wrap();
+        let left_w = (avail.width() * 0.50).clamp(320.0, 680.0);
+        let left_rect = egui::Rect::from_min_max(
+            avail.min,
+            Pos2::new(avail.left() + left_w - 5.0, avail.bottom()),
+        );
+        let right_rect = egui::Rect::from_min_max(
+            Pos2::new(left_rect.right() + 10.0, avail.top()),
+            avail.max,
+        );
+
+        // Left Column: Scrollable Theorem Catalog
+        let mut left_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(left_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        egui::ScrollArea::vertical()
+            .id_salt("lean4_theorem_catalog_scroll")
+            .auto_shrink([false, false])
+            .show(&mut left_ui, |ui| {
+                for thm in proofs::THEOREMS
+                    .iter()
+                    .filter(|t| self.domain_filter.is_none_or(|d| d == t.domain))
+                {
+                    let is_active_mod = self.active_source_domain == thm.domain;
+                    let resp = egui::Frame::new()
+                        .fill(theme.bg_card)
+                        .stroke(Stroke::new(
+                            1.0_f32,
+                            if is_active_mod {
+                                with_alpha(theme.accent, 140)
+                            } else {
+                                theme.border
+                            },
+                        ))
+                        .corner_radius(CornerRadius::same(7))
+                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("●")
+                                        .size(11.5)
+                                        .strong()
+                                        .color(theme.success),
+                                );
+                                ui.label(
+                                    RichText::new(thm.name)
+                                        .font(font_mono(12.2))
+                                        .strong()
+                                        .color(theme.text_primary),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .small_button(thm.domain.lean_file())
+                                            .on_hover_text("Inspect this Lean 4 module on the right")
+                                            .clicked()
+                                        {
+                                            self.active_source_domain = thm.domain;
+                                        }
+                                        ui.label(
+                                            RichText::new(thm.domain.rust_module())
+                                                .font(font_mono(10.5))
+                                                .color(theme.accent),
+                                        );
+                                    },
+                                );
+                            });
+                            ui.label(
+                                RichText::new(thm.guarantee)
+                                    .size(11.8)
+                                    .color(theme.text_secondary),
+                            );
+                        })
+                        .response;
+
+                    if resp.clicked() {
+                        self.active_source_domain = thm.domain;
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+
+        // Right Column: Embedded Lean 4 Module Source Code Viewer
+        let mut right_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(right_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        egui::Frame::new()
+            .fill(theme.bg_panel)
+            .stroke(Stroke::new(1.0_f32, theme.border))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(10))
+            .show(&mut right_ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for dom in ProofDomain::ALL {
+                        let short_file = dom
+                            .lean_file()
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or(dom.lean_file());
+                        ui.selectable_value(&mut self.active_source_domain, dom, short_file);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Copy .lean").clicked() {
+                            ui.ctx()
+                                .copy_text(self.active_source_domain.lean_source().to_string());
+                        }
+                    });
+                });
+
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!(
+                        "proofs/{}  →  Verifies {}",
+                        self.active_source_domain.lean_file(),
+                        self.active_source_domain.rust_module()
+                    ))
+                    .font(font_mono(11.0))
+                    .color(theme.text_muted),
+                );
+                ui.separator();
+
+                let src_text = self.active_source_domain.lean_source();
+                egui::ScrollArea::both()
+                    .id_salt(("lean4_embedded_source_scroll", self.active_source_domain.slug()))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(src_text)
+                                .font(font_mono(11.2))
+                                .color(theme.text_primary),
+                        );
+                    });
+            });
+
+        ui.allocate_rect(avail, egui::Sense::hover());
+    }
+}
+
+// ============================================================================
 // Context Menu & Storage Action Modals (Move, Move & Symlink, Trash, Delete)
 // ============================================================================
 
@@ -2034,6 +2379,13 @@ pub fn show_active_modal(
                         RichText::new("🔗 Leave symlink at original path (apps & scripts keep working transparently)")
                             .strong(),
                     );
+                    ui.label(
+                        RichText::new(
+                            "● Lean 4 verified: validateMove_no_self_or_descendant_cycle · cross_volume_relocation_conserves_used_bytes",
+                        )
+                        .font(font_mono(10.5))
+                        .color(theme.success),
+                    );
 
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -2062,6 +2414,13 @@ pub fn show_active_modal(
                     }
 
                     ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(
+                            "● Lean 4 verified guardrails: forbidden_subtree_downward_closed · forbidden_subtree_upward_closed",
+                        )
+                        .font(font_mono(10.5))
+                        .color(theme.success),
+                    );
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button("Cancel").clicked() {
@@ -2175,6 +2534,13 @@ pub fn show_active_modal(
                     });
 
                     ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(
+                            "● Lean 4 verified guardrails: forbidden_subtree_downward_closed · forbidden_subtree_upward_closed",
+                        )
+                        .font(font_mono(10.5))
+                        .color(theme.success),
+                    );
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button("Cancel").clicked() {

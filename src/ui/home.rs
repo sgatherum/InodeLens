@@ -14,6 +14,7 @@ pub enum HomeAction {
     None,
     StartScan(ScanTarget),
     StartDuplicates(Vec<PathBuf>),
+    OpenFormalProofs,
     RefreshVolumes,
 }
 
@@ -110,16 +111,33 @@ pub fn show_home_launchpad(
                                     ui.add_space(10.0);
                                     draw_capacity_meter(ui, (content_w - 260.0).max(240.0), 10.0, used_frac, theme);
                                     ui.add_space(5.0);
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} used  ·  {} free  ·  {} combined capacity",
-                                            format_bytes(total_used),
-                                            format_bytes(total_avail),
-                                            format_bytes(total_cap)
-                                        ))
-                                        .size(12.0)
-                                        .color(theme.text_muted),
-                                    );
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} used  ·  {} free  ·  {} combined capacity",
+                                                format_bytes(total_used),
+                                                format_bytes(total_avail),
+                                                format_bytes(total_cap)
+                                            ))
+                                            .size(12.0)
+                                            .color(theme.text_muted),
+                                        );
+                                        if ui
+                                            .small_button(
+                                                RichText::new(format!(
+                                                    "◈ {} Lean 4 Verified Theorems ↗",
+                                                    crate::proofs::THEOREMS.len()
+                                                ))
+                                                .color(theme.success),
+                                            )
+                                            .on_hover_text(
+                                                "Inspect embedded Lean 4 formal safety & byte-conservation proofs",
+                                            )
+                                            .clicked()
+                                        {
+                                            action = HomeAction::OpenFormalProofs;
+                                        }
+                                    });
                                 });
 
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

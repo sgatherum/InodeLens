@@ -17,8 +17,8 @@ use crate::scanner::{self, ScanSession, ScanTarget};
 use eframe::egui::{self, CornerRadius, RichText, Stroke, Vec2};
 use home::HomeAction;
 use panels::{
-    ActiveModal, ContextMenuPopup, DuplicatesWorkspaceState, PanelRequest, ReclaimWorkspaceState,
-    SearchWorkspaceState, UnusedWorkspaceState,
+    ActiveModal, ContextMenuPopup, DuplicatesWorkspaceState, PanelRequest, ProofsWorkspaceState,
+    ReclaimWorkspaceState, SearchWorkspaceState, UnusedWorkspaceState,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -40,6 +40,7 @@ pub enum WorkspaceTab {
     UnusedAndStale,
     ReclaimableBloat,
     Duplicates,
+    FormalProofs,
 }
 
 pub struct InodeLensApp {
@@ -62,6 +63,7 @@ pub struct InodeLensApp {
     unused_ws: UnusedWorkspaceState,
     reclaim_ws: ReclaimWorkspaceState,
     dupes_ws: DuplicatesWorkspaceState,
+    proofs_ws: ProofsWorkspaceState,
     action_queue: Vec<QueuedItem>,
     context_menu: Option<ContextMenuPopup>,
     active_modal: Option<ActiveModal>,
@@ -90,6 +92,7 @@ impl InodeLensApp {
             unused_ws: UnusedWorkspaceState::default(),
             reclaim_ws: ReclaimWorkspaceState::default(),
             dupes_ws: DuplicatesWorkspaceState::default(),
+            proofs_ws: ProofsWorkspaceState::default(),
             action_queue: Vec::new(),
             context_menu: None,
             active_modal: None,
@@ -431,27 +434,32 @@ impl eframe::App for InodeLensApp {
                         ui.selectable_value(
                             &mut self.active_tab,
                             WorkspaceTab::Explorer,
-                            "◎ Chart Explorer",
+                            "◎ Explorer",
                         );
                         ui.selectable_value(
                             &mut self.active_tab,
                             WorkspaceTab::SearchAndTop,
-                            "🔎 Search & Largest",
+                            "🔎 Search",
                         );
                         ui.selectable_value(
                             &mut self.active_tab,
                             WorkspaceTab::UnusedAndStale,
-                            "◷ Unused & Stale",
+                            "◷ Unused",
                         );
                         ui.selectable_value(
                             &mut self.active_tab,
                             WorkspaceTab::ReclaimableBloat,
-                            "✦ Reclaimable & Bloat",
+                            "✦ Reclaimable",
                         );
                         ui.selectable_value(
                             &mut self.active_tab,
                             WorkspaceTab::Duplicates,
                             "❖ Duplicates",
+                        );
+                        ui.selectable_value(
+                            &mut self.active_tab,
+                            WorkspaceTab::FormalProofs,
+                            "◈ Proofs",
                         );
                     } else {
                         ui.separator();
@@ -460,6 +468,11 @@ impl eframe::App for InodeLensApp {
                             &mut self.active_tab,
                             WorkspaceTab::Duplicates,
                             "❖ Duplicate Finder",
+                        );
+                        ui.selectable_value(
+                            &mut self.active_tab,
+                            WorkspaceTab::FormalProofs,
+                            "◈ Proofs",
                         );
                     }
 
@@ -540,6 +553,8 @@ impl eframe::App for InodeLensApp {
                     if self.active_tab == WorkspaceTab::Duplicates {
                         let req = self.dupes_ws.show(ui, None, &self.theme);
                         self.handle_panel_request(req);
+                    } else if self.active_tab == WorkspaceTab::FormalProofs {
+                        self.proofs_ws.show(ui, &self.theme);
                     } else {
                         match home::show_home_launchpad(ui, &self.volumes, &self.theme) {
                             HomeAction::None => {}
@@ -547,6 +562,9 @@ impl eframe::App for InodeLensApp {
                             HomeAction::StartDuplicates(roots) => {
                                 self.active_tab = WorkspaceTab::Duplicates;
                                 self.dupes_ws.start_for_roots(roots);
+                            }
+                            HomeAction::OpenFormalProofs => {
+                                self.active_tab = WorkspaceTab::FormalProofs;
                             }
                             HomeAction::RefreshVolumes => {
                                 self.volumes = platform::discover_volumes();
@@ -732,6 +750,10 @@ impl eframe::App for InodeLensApp {
                             self.dupes_ws.show(ui, Some(&tree), &self.theme)
                         };
                         self.handle_panel_request(req);
+                    }
+
+                    WorkspaceTab::FormalProofs => {
+                        self.proofs_ws.show(ui, &self.theme);
                     }
                 }
             });

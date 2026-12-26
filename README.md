@@ -86,6 +86,16 @@ Compare multiple folders or drives byte-for-byte (`exact size` → `64 KiB head+
 
 ---
 
+### 9. Embedded Lean 4 Formal Proofs & Live Invariant Self-Audit (`◈ Proofs`)
+Inspect all **28 machine-checked Lean 4 theorems** and their exact `.lean` formal specifications directly inside the app:
+- **Live Invariant Audit (`5/5 PASS`)**: Runs sub-millisecond executable invariant checks exercising `SafetyPolicy`, `FileTree` cross-volume relocation conservation, `DuplicateGroup` keeper/clone safety, and `Unused` subtree consolidation bounds.
+- **On-Demand Lean 4 Kernel Runner (`⚙ Verify with Lean 4 Kernel (lake)`)**: Materializes the embedded `.lean` proof package and invokes your local Lean 4 kernel (`lake build`) directly from the UI (or via `inodelens proofs --verify`).
+- **Contextual Modal Badges**: Every **Move / Relocate** and **Trash / Permanent Delete** dialog cites the exact Lean 4 theorems guarding that operation.
+
+![Embedded Lean 4 Formal Verification Suite](docs/screenshots/09-lean4-formal-proofs.png)
+
+---
+
 ## Use Cases & Real-World Workflows
 
 ### 1. Offloading Local AI & LLM Weights Without Breaking Apps (`Move & Link`)
@@ -127,22 +137,40 @@ Compare multiple folders or drives byte-for-byte (`exact size` → `64 KiB head+
 | Find large files & projects untouched for 6+ months | **◷ Unused & Stale** (`⌘U`) | `inodelens unused --all --days 180 --min-mb 100` |
 | Clear old installers in `~/Downloads` (30+ days) | **◷ Unused & Stale** → *Installers & Archives* | `inodelens unused ~/Downloads --days 30 --min-mb 25 --files-only` |
 | Purge Rust `target/`, `node_modules/`, Xcode caches | **✦ Reclaimable & Bloat** | `inodelens reclaim --all` |
-| Hunt down `.gguf`, `.m4b`, `.mov`, or `.dmg` files | **🔎 Search & Largest** (`⌘F`) | `inodelens scan ~ --top 50` |
+| Hunt down `.gguf`, `.m4b`, `.mov`, or `.dmg` files | **🔎 Search** (`⌘F`) | `inodelens scan ~ --top 50` |
 | Deduplicate files across drives safely | **❖ Duplicates** | `inodelens dupes ~/Downloads "/Volumes/Backup"` |
+| Audit embedded Lean 4 theorems & run kernel check | **◈ Proofs** | `inodelens proofs --verify` |
 
 ---
 
-## Formal Verification (Lean 4)
+## Formal Verification (Lean 4) & Why It Matters
 
-`InodeLens` includes a standalone, zero-dependency **Lean 4** formal verification package ([`proofs/`](proofs/README.md)) machine-checked in CI on every push (**zero `sorry`s, zero custom `axiom`s**):
+`InodeLens` embeds a standalone, zero-dependency **Lean 4** formal verification suite ([`proofs/`](proofs/README.md), `leanprover/lean4:v4.16.0`, **28 machine-checked theorems**, **zero `sorry`s**, **zero custom `axiom`s**) verified in GitHub Actions CI on every push and bundled directly into the app (`src/proofs.rs` + `InodeLens.app/Contents/Resources/proofs/`).
 
-- **[`Safety.lean`](proofs/InodeLensProofs/Safety.lean)** → [`src/safety.rs`](src/safety.rs): Proves path-prefix partial order, unconditional `Forbidden` protection for `/` and `/Volumes/<disk>` mounts, **downward & upward ancestor closure** over protected OS/credential trees (deleting or moving a parent folder above `~/.ssh`, `~/Library/Keychains`, or `/System` is impossible), and **cycle-free move validation** (`isEqualOrUnder dst src = false`).
-- **[`TreeAccounting.lean`](proofs/InodeLensProofs/TreeAccounting.lean)** → [`src/model.rs`](src/model.rs): Proves non-negative clamped delta propagation, exact detach/attach round-trips, **whole-filesystem byte & free-space conservation** across cross-volume `Move` and `Move & Leave Symlink` operations, and `SmallFiles` bucket fold conservation.
-- **[`Deduplication.lean`](proofs/InodeLensProofs/Deduplication.lean)** → [`src/scanner.rs`](src/scanner.rs), [`src/dupes.rs`](src/dupes.rs): Proves **single-attribution sizing** for hardlinks and APFS clones (`k + 1` links to an extent of `B` bytes count as `B` bytes, never `(k + 1) * B`), **zero data-loss keeper retention** (at least one copy in every non-empty duplicate group always remains unselected), **creative library bundle locking** (`.photoslibrary`, `.fcpbundle`, `.logicx`, `.app`), and **zero-gain APFS clone exclusion**.
-- **[`UnusedConsolidation.lean`](proofs/InodeLensProofs/UnusedConsolidation.lean)** → [`src/unused.rs`](src/unused.rs): Proves soundness of `O(1)` max-timestamp dormant directory pruning, **non-overlapping byte bounds** for top-down subtree consolidation, and exact byte conservation across the 5-bucket **Storage Age Breakdown Bar**.
+### Advantages of Lean 4 Proofing in a Storage Manager
+
+Unlike passive read-only visualizers, a storage manager executes **high-impact filesystem mutations** (permanent deletion, OS Trash moves, multi-gigabyte cross-drive relocations, symlink replacement, and duplicate cleanup). Unit tests check only finite sample inputs; **Lean 4 proves core invariants universally across every possible input**:
+
+1. **Universal Safety Over Infinite Path Hierarchies (Eliminating Ancestor & Self-Move Bugs)**
+   - *Advantage*: Standard blocklists verify whether a target path starts with `/System` or `~/.ssh`, but subtle bugs arise when a user selects an *ancestor* directory sitting above a protected credential store or moves a directory into one of its own subdirectories. [`Safety.lean`](proofs/InodeLensProofs/Safety.lean) proves across **all** normalized path depths (`∀ policy p f`) that protected subtrees are both **downward-closed** (`forbidden_subtree_downward_closed`) and **upward-closed** (`forbidden_subtree_upward_closed`), `/` and `/Volumes/<disk>` mounts are unconditionally `Forbidden`, and every approved move is strictly **cycle-free** (`validateMove_no_self_or_descendant_cycle`).
+
+2. **Mathematically Exact Byte & Free-Space Conservation (Zero Phantom or Negative Space)**
+   - *Advantage*: Disk tools frequently drift out of sync or wrap unsigned counters when files shrink mid-scan, hardlinks or APFS copy-on-write (`clonefile`) extents share physical blocks, or folders move across drives without rescanning. [`TreeAccounting.lean`](proofs/InodeLensProofs/TreeAccounting.lean) and [`Deduplication.lean`](proofs/InodeLensProofs/Deduplication.lean) prove non-negative delta clamping (`applyDelta_sub_clamped`), **single-attribution physical block sizing** (`shared_extent_counted_exactly_once`: `k + 1` links to an extent of `B` bytes count as `B`, never `(k + 1) * B`), and **strict byte & free-space conservation** across live cross-volume `Move` and `Move & Leave Symlink` operations (`0 B` symlink overhead).
+
+3. **Zero Data-Loss Duplicate Cleanup & Creative Bundle Integrity**
+   - *Advantage*: A flaw in duplicate auto-selection can wipe *every* copy of an irreplaceable file, corrupt database-backed macOS bundles (`.photoslibrary`, `.fcpbundle`, `.logicx`, `.app`), or delete APFS clones that free `0 B` on disk. [`Deduplication.lean`](proofs/InodeLensProofs/Deduplication.lean) proves `keeper_never_selected` and `nonempty_group_always_keeps_copy` (at least one copy in every non-empty duplicate group always remains unselected), `locked_library_never_selected`, and `shared_clone_never_selected`.
+
+4. **Sound `O(1)` Dormant Subtree Pruning & Non-Overlapping Unused Totals**
+   - *Advantage*: [`UnusedConsolidation.lean`](proofs/InodeLensProofs/UnusedConsolidation.lean) proves that upward `max`-timestamp propagation (`dormant_dir_implies_all_children_dormant`) makes `dir.last_activity ≤ cutoff` a mathematically sound certificate that every descendant (including folded `SmallFiles` buckets) is dormant, while `consolidatedUnused_le_total` guarantees top-down folder consolidation never double-counts parent and child bytes, and `buildAgeBuckets_conserves_all_bytes` proves the 5-segment Storage Age Bar partitions 100% of aged storage.
+
+5. **Compile-Time CI Regression Gate & Self-Auditing Binary**
+   - *Advantage*: Every commit runs `./verify-proofs.sh` in CI (rejecting any `sorry` or custom `axiom` declaration before running the Lean 4 kernel), and users can inspect or re-verify the embedded `.lean` proofs directly from the binary without trusting external claims:
 
 ```bash
-./verify-proofs.sh   # Verify all Lean 4 proofs locally via Lake
+./bin/inodelens proofs                    # List all 28 embedded theorems + run 400 µs live invariant audit
+./bin/inodelens proofs --verify           # Run local Lean 4 kernel (lake build) on embedded .lean sources
+./bin/inodelens proofs --source safety    # Print embedded Lean 4 proof source (safety | tree | dupes | unused)
+./verify-proofs.sh                        # Standalone repository Lean 4 verification script
 ```
 
 ---
@@ -169,5 +197,6 @@ chmod +x build-app.sh build-dmg.sh
 ./bin/inodelens dupes ~/Downloads                         # Find exact 3-stage xxh3 duplicate files
 ./bin/inodelens move ~/.ollama --to "/Volumes/AI Tools/Models" --symlink
 ./bin/inodelens trash ~/Downloads/old-installer.dmg
+./bin/inodelens proofs --verify                           # Verify embedded Lean 4 theorems via Lake
 ./bin/inodelens screenshots docs/screenshots              # Render documentation screenshots
 ```

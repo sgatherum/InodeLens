@@ -6,6 +6,7 @@ mod dupes;
 mod explain;
 mod model;
 mod platform;
+mod proofs;
 mod reclaim;
 mod safety;
 mod scanner;

@@ -12,7 +12,7 @@ echo "Building InodeLens (Release)..."
 SRC_STAGE="/tmp/InodeLens-src-stage"
 rm -rf "$SRC_STAGE"
 mkdir -p "$SRC_STAGE"
-cp -R "$SCRIPT_DIR/Cargo.toml" "$SCRIPT_DIR/src" "$SRC_STAGE/"
+cp -R "$SCRIPT_DIR/Cargo.toml" "$SCRIPT_DIR/src" "$SCRIPT_DIR/proofs" "$SRC_STAGE/"
 if [ -f "$SCRIPT_DIR/Cargo.lock" ]; then cp -f "$SCRIPT_DIR/Cargo.lock" "$SRC_STAGE/Cargo.lock"; fi
 (cd "$SRC_STAGE" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release)
 rm -rf "$SRC_STAGE"
@@ -100,6 +100,8 @@ mkdir -p "$APP_STAGE/Contents/MacOS" "$APP_STAGE/Contents/Resources" "$CLI_DIR"
 cp -f "$RELEASE_BIN" "$APP_STAGE/Contents/MacOS/InodeLens"
 cp -f "$RELEASE_BIN" "$CLI_OUT"
 cp -f "$ICON_WORK/AppIcon.icns" "$APP_STAGE/Contents/Resources/AppIcon.icns"
+mkdir -p "$APP_STAGE/Contents/Resources/proofs"
+cp -R "$SCRIPT_DIR/proofs/lean-toolchain" "$SCRIPT_DIR/proofs/lakefile.lean" "$SCRIPT_DIR/proofs/InodeLensProofs.lean" "$SCRIPT_DIR/proofs/Main.lean" "$SCRIPT_DIR/proofs/README.md" "$SCRIPT_DIR/proofs/InodeLensProofs" "$APP_STAGE/Contents/Resources/proofs/"
 chmod +x "$APP_STAGE/Contents/MacOS/InodeLens" "$CLI_OUT"
 rm -rf "$ICON_WORK"
 
