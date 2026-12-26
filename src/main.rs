@@ -1,19 +1,7 @@
-//! InodeLens — Fast, zero-telemetry whole-filesystem storage analyzer and manager in Rust.
-
-mod actions;
-mod cli;
-mod dupes;
-mod explain;
-mod model;
-mod platform;
-mod proofs;
-mod reclaim;
-mod safety;
-mod scanner;
-mod ui;
-mod unused;
+//! InodeLens — Fast, whole-filesystem storage analyzer and manager in Rust.
 
 use eframe::egui;
+use inodelens::{cli, scanner, ui};
 use std::sync::Arc;
 
 fn main() {

@@ -288,4 +288,43 @@ theorem validateMove_verdict_not_forbidden
           apply hnotforb
           simp [hcontra]
 
+/-- Concrete policy constructor mirroring `SafetyPolicy::with_home(Some(home))` in `src/safety.rs`
+    1-for-1 so differential testing can assert exact equivalence between production Rust and Lean 4. -/
+def policyWithHome (home : PathSegs) : SafetyPolicy :=
+  let baseForbiddenSubtrees : List PathSegs := [
+    ["System"], ["bin"], ["sbin"], ["etc"], ["boot"], ["dev"], ["proc"], ["sys"],
+    ["lib"], ["lib64"], ["private", "etc"], ["private", "var", "db"], ["private", "var", "vm"],
+    ["private", "var", "root"], ["usr", "bin"], ["usr", "sbin"], ["usr", "lib"],
+    ["usr", "libexec"], ["usr", "share"], ["usr", "include"], ["Library", "Apple"],
+    ["Library", "Keychains"], ["Library", "Preferences", "SystemConfiguration"],
+    ["var", "db"], ["var", "vm"]
+  ]
+  let homeSecrets : List PathSegs := [
+    home ++ [".ssh"],
+    home ++ [".gnupg"],
+    home ++ [".password-store"],
+    home ++ ["Library", "Keychains"],
+    home ++ ["Library", "Mobile Documents"]
+  ]
+  let baseExact : List PathSegs := [
+    [], ["usr"], ["usr", "local"], ["var"], ["private"], ["private", "var"],
+    ["private", "tmp"], ["tmp"], ["Applications"], ["Library"], ["Users"], ["home"],
+    ["opt"], ["Volumes"], ["mnt"], ["media"], ["cores"], ["nix"]
+  ]
+  let homeTops : List PathSegs := [
+    home,
+    home ++ ["Desktop"], home ++ ["Documents"], home ++ ["Downloads"], home ++ ["Library"],
+    home ++ ["Movies"], home ++ ["Music"], home ++ ["Pictures"], home ++ ["Applications"],
+    home ++ [".config"], home ++ [".local"]
+  ]
+  let baseCaution : List PathSegs := [
+    ["Applications"], ["Library"], ["usr", "local"], ["opt"], ["var"], ["private"], ["nix"],
+    home ++ ["Library"], home ++ [".config"], home ++ [".local", "share"]
+  ]
+  {
+    forbiddenSubtrees := baseForbiddenSubtrees ++ homeSecrets
+    forbiddenExactOrAncestors := baseExact ++ homeTops
+    cautionSubtrees := baseCaution
+  }
+
 end InodeLensProofs.Safety

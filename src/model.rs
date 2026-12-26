@@ -251,8 +251,9 @@ impl FileTree {
         let mut cur = start;
         while cur != NO_NODE {
             let n = &mut self.nodes[cur as usize];
-            n.size = (n.size as i128 + size_delta as i128).max(0) as u64;
-            n.file_count = (n.file_count as i64 + files_delta).max(0) as u32;
+            n.size = (n.size as i128 + size_delta as i128).clamp(0, u64::MAX as i128) as u64;
+            n.file_count =
+                (n.file_count as i128 + files_delta as i128).clamp(0, u32::MAX as i128) as u32;
             cur = n.parent;
         }
         self.version = self.version.wrapping_add(1);

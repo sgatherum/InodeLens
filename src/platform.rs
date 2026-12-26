@@ -575,6 +575,204 @@ pub fn read_dir_bulk_macos(dir_path: &Path) -> std::io::Result<Vec<BulkDirEntry>
     })
 }
 
+/// Pure, `unsafe`-free, overflow-hardened parser for macOS `getattrlistbulk(2)` packed attribute
+/// buffers. Compiled unconditionally across platforms so both AWS Kani symbolic model checking
+/// (on Linux CI) and `proptest` fuzzing verify the exact production byte-offset parser for
+/// panic-freedom and memory safety across arbitrary malformed byte buffers.
+pub fn parse_getattrlistbulk_buffer(buf: &[u8], count: usize, entries: &mut Vec<BulkDirEntry>) {
+    const DARWIN_ATTR_CMN_NAME: u32 = 0x0000_0001;
+    const DARWIN_ATTR_CMN_DEVID: u32 = 0x0000_0002;
+    const DARWIN_ATTR_CMN_OBJTYPE: u32 = 0x0000_0008;
+    const DARWIN_ATTR_CMN_MODTIME: u32 = 0x0000_0400;
+    const DARWIN_ATTR_CMN_FLAGS: u32 = 0x0004_0000;
+    const DARWIN_ATTR_CMN_FILEID: u32 = 0x0200_0000;
+    const DARWIN_ATTR_CMN_ERROR: u32 = 0x2000_0000;
+    const DARWIN_ATTR_DIR_MOUNTSTATUS: u32 = 0x0000_0004;
+    const DARWIN_DIR_MNTSTATUS_MNTPOINT: u32 = 0x0000_0001;
+    const DARWIN_ATTR_FILE_LINKCOUNT: u32 = 0x0000_0001;
+    const DARWIN_ATTR_FILE_ALLOCSIZE: u32 = 0x0000_0004;
+    const DARWIN_ATTR_FILE_DATALENGTH: u32 = 0x0000_0200;
+    const DARWIN_ATTR_CMNEXT_CLONEID: u32 = 0x0000_0100;
+    const DARWIN_ATTR_CMNEXT_EXT_FLAGS: u32 = 0x0000_0200;
+    const DARWIN_EF_SHARES_ALL_BLOCKS: u64 = 0x0000_0040;
+    const DARWIN_SF_DATALESS: u32 = 0x4000_0000;
+    const VREG: u32 = 1;
+    const VDIR: u32 = 2;
+    const VLNK: u32 = 5;
+
+    let read_u32 = |b: &[u8], o: usize| -> u32 {
+        let mut arr = [0u8; 4];
+        arr.copy_from_slice(&b[o..o + 4]);
+        u32::from_ne_bytes(arr)
+    };
+    let read_u64 = |b: &[u8], o: usize| -> u64 {
+        let mut arr = [0u8; 8];
+        arr.copy_from_slice(&b[o..o + 8]);
+        u64::from_ne_bytes(arr)
+    };
+
+    let mut offset = 0usize;
+    for _ in 0..count {
+        let Some(min_hdr_end) = offset.checked_add(24) else {
+            break;
+        };
+        if min_hdr_end > buf.len() {
+            break;
+        }
+        let rec_len = read_u32(buf, offset) as usize;
+        if rec_len < 24 {
+            break;
+        }
+        let Some(rec_end) = offset.checked_add(rec_len) else {
+            break;
+        };
+        if rec_end > buf.len() {
+            break;
+        }
+        let rec = &buf[offset..rec_end];
+        offset = rec_end;
+
+        let mut p = 4usize;
+        let ret_cmn = read_u32(rec, p);
+        let ret_dir = read_u32(rec, p + 8);
+        let ret_file = read_u32(rec, p + 12);
+        let ret_ext = read_u32(rec, p + 16);
+        p += 20;
+
+        let mut name = String::new();
+        if ret_cmn & DARWIN_ATTR_CMN_NAME != 0 && p.saturating_add(8) <= rec.len() {
+            let ref_pos = p;
+            let str_disp = read_u32(rec, p) as i32;
+            let str_len = read_u32(rec, p + 4) as usize;
+            p += 8;
+            let start_i64 = (ref_pos as i64).saturating_add(str_disp as i64);
+            if start_i64 >= 0 {
+                let start = start_i64 as usize;
+                if start < rec.len() {
+                    let end = start.saturating_add(str_len).min(rec.len());
+                    let raw = &rec[start..end];
+                    let trimmed = raw.split(|&b| b == 0).next().unwrap_or(raw);
+                    name = String::from_utf8_lossy(trimmed).into_owned();
+                }
+            }
+        }
+
+        let mut dev = 0u64;
+        if ret_cmn & DARWIN_ATTR_CMN_DEVID != 0 && p.saturating_add(4) <= rec.len() {
+            dev = (read_u32(rec, p) as i32) as u64;
+            p += 4;
+        }
+
+        let mut obj_type = 0u32;
+        if ret_cmn & DARWIN_ATTR_CMN_OBJTYPE != 0 && p.saturating_add(4) <= rec.len() {
+            obj_type = read_u32(rec, p);
+            p += 4;
+        }
+
+        let mut mtime = 0i64;
+        if ret_cmn & DARWIN_ATTR_CMN_MODTIME != 0 && p.saturating_add(16) <= rec.len() {
+            mtime = read_u64(rec, p) as i64;
+            p += 16;
+        }
+
+        let mut bsd_flags = 0u32;
+        if ret_cmn & DARWIN_ATTR_CMN_FLAGS != 0 && p.saturating_add(4) <= rec.len() {
+            bsd_flags = read_u32(rec, p);
+            p += 4;
+        }
+
+        let mut ino = 0u64;
+        if ret_cmn & DARWIN_ATTR_CMN_FILEID != 0 && p.saturating_add(8) <= rec.len() {
+            ino = read_u64(rec, p);
+            p += 8;
+        }
+
+        if ret_cmn & DARWIN_ATTR_CMN_ERROR != 0 && p.saturating_add(4) <= rec.len() {
+            let entry_err = read_u32(rec, p);
+            p += 4;
+            if entry_err != 0 {
+                continue;
+            }
+        }
+
+        let mut dir_mnt_status = 0u32;
+        if ret_dir & DARWIN_ATTR_DIR_MOUNTSTATUS != 0 && p.saturating_add(4) <= rec.len() {
+            dir_mnt_status = read_u32(rec, p);
+            p += 4;
+        }
+
+        let mut nlink = 1u32;
+        if ret_file & DARWIN_ATTR_FILE_LINKCOUNT != 0 && p.saturating_add(4) <= rec.len() {
+            nlink = read_u32(rec, p);
+            p += 4;
+        }
+
+        let mut alloc = 0u64;
+        if ret_file & DARWIN_ATTR_FILE_ALLOCSIZE != 0 && p.saturating_add(8) <= rec.len() {
+            alloc = read_u64(rec, p);
+            p += 8;
+        }
+
+        let mut logical = 0u64;
+        if ret_file & DARWIN_ATTR_FILE_DATALENGTH != 0 && p.saturating_add(8) <= rec.len() {
+            logical = read_u64(rec, p);
+            p += 8;
+        }
+
+        let mut clone_id = 0u64;
+        if ret_ext & DARWIN_ATTR_CMNEXT_CLONEID != 0 && p.saturating_add(8) <= rec.len() {
+            clone_id = read_u64(rec, p);
+            p += 8;
+        }
+
+        let mut ext_flags = 0u64;
+        if ret_ext & DARWIN_ATTR_CMNEXT_EXT_FLAGS != 0 && p.saturating_add(8) <= rec.len() {
+            ext_flags = read_u64(rec, p);
+        }
+
+        if name.is_empty() || name == "." || name == ".." {
+            continue;
+        }
+
+        let dataless = bsd_flags & DARWIN_SF_DATALESS != 0;
+        if dataless {
+            alloc = 0;
+        }
+
+        let apfs_clone_id =
+            (clone_id != 0 && (ext_flags & DARWIN_EF_SHARES_ALL_BLOCKS != 0)).then_some(clone_id);
+
+        let kind = match obj_type {
+            VDIR if dataless => BulkEntryKind::Skipped,
+            VDIR => {
+                if ret_dir & DARWIN_ATTR_DIR_MOUNTSTATUS != 0
+                    && (dir_mnt_status & DARWIN_DIR_MNTSTATUS_MNTPOINT != 0)
+                {
+                    BulkEntryKind::MountPoint
+                } else {
+                    BulkEntryKind::Directory
+                }
+            }
+            VREG => BulkEntryKind::File,
+            VLNK => BulkEntryKind::Symlink,
+            _ => BulkEntryKind::Skipped,
+        };
+
+        entries.push(BulkDirEntry {
+            name,
+            kind,
+            allocated_bytes: alloc,
+            logical_bytes: logical,
+            dev,
+            ino,
+            nlink,
+            mtime,
+            dataless,
+            apfs_clone_id,
+        });
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn read_dir_bulk_inner(dir_path: &Path, request_clone_attrs: bool) -> std::io::Result<Vec<BulkDirEntry>> {
     use std::ffi::CString;
@@ -584,10 +782,6 @@ fn read_dir_bulk_inner(dir_path: &Path, request_clone_attrs: bool) -> std::io::R
     const FSOPT_ATTR_CMN_EXTENDED: u64 = 0x0000_0020;
     const ATTR_CMNEXT_CLONEID: u32 = 0x0000_0100;
     const ATTR_CMNEXT_EXT_FLAGS: u32 = 0x0000_0200;
-    const EF_SHARES_ALL_BLOCKS: u64 = 0x0000_0040;
-    const VREG: u32 = 1;
-    const VDIR: u32 = 2;
-    const VLNK: u32 = 5;
 
     let c_path = CString::new(dir_path.as_os_str().as_bytes())
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
@@ -630,9 +824,6 @@ fn read_dir_bulk_inner(dir_path: &Path, request_clone_attrs: bool) -> std::io::R
     let mut buf = vec![0u8; 128 * 1024];
     let mut entries = Vec::new();
 
-    let read_u32 = |b: &[u8], o: usize| -> u32 { u32::from_ne_bytes(b[o..o + 4].try_into().unwrap()) };
-    let read_u64 = |b: &[u8], o: usize| -> u64 { u64::from_ne_bytes(b[o..o + 8].try_into().unwrap()) };
-
     loop {
         let count = unsafe {
             libc::getattrlistbulk(
@@ -649,154 +840,7 @@ fn read_dir_bulk_inner(dir_path: &Path, request_clone_attrs: bool) -> std::io::R
         if count == 0 {
             break;
         }
-
-        let mut offset = 0usize;
-        for _ in 0..count {
-            if offset + 24 > buf.len() {
-                break;
-            }
-            let rec_len = read_u32(&buf, offset) as usize;
-            if rec_len < 24 || offset + rec_len > buf.len() {
-                break;
-            }
-            let rec = &buf[offset..offset + rec_len];
-            offset += rec_len;
-
-            let mut p = 4usize;
-            let ret_cmn = read_u32(rec, p);
-            let ret_dir = read_u32(rec, p + 8);
-            let ret_file = read_u32(rec, p + 12);
-            let ret_ext = read_u32(rec, p + 16);
-            p += 20;
-
-            let mut name = String::new();
-            if ret_cmn & libc::ATTR_CMN_NAME != 0 && p + 8 <= rec.len() {
-                let ref_pos = p;
-                let str_disp = read_u32(rec, p) as i32;
-                let str_len = read_u32(rec, p + 4) as usize;
-                p += 8;
-                let start = (ref_pos as isize + str_disp as isize).max(0) as usize;
-                if start < rec.len() {
-                    let raw = &rec[start..(start + str_len).min(rec.len())];
-                    let trimmed = raw.split(|&b| b == 0).next().unwrap_or(raw);
-                    name = String::from_utf8_lossy(trimmed).into_owned();
-                }
-            }
-
-            let mut dev = 0u64;
-            if ret_cmn & libc::ATTR_CMN_DEVID != 0 && p + 4 <= rec.len() {
-                dev = (read_u32(rec, p) as i32) as u64;
-                p += 4;
-            }
-
-            let mut obj_type = 0u32;
-            if ret_cmn & libc::ATTR_CMN_OBJTYPE != 0 && p + 4 <= rec.len() {
-                obj_type = read_u32(rec, p);
-                p += 4;
-            }
-
-            let mut mtime = 0i64;
-            if ret_cmn & libc::ATTR_CMN_MODTIME != 0 && p + 16 <= rec.len() {
-                mtime = read_u64(rec, p) as i64;
-                p += 16;
-            }
-
-            let mut bsd_flags = 0u32;
-            if ret_cmn & libc::ATTR_CMN_FLAGS != 0 && p + 4 <= rec.len() {
-                bsd_flags = read_u32(rec, p);
-                p += 4;
-            }
-
-            let mut ino = 0u64;
-            if ret_cmn & libc::ATTR_CMN_FILEID != 0 && p + 8 <= rec.len() {
-                ino = read_u64(rec, p);
-                p += 8;
-            }
-
-            if ret_cmn & ATTR_CMN_ERROR != 0 && p + 4 <= rec.len() {
-                let entry_err = read_u32(rec, p);
-                p += 4;
-                if entry_err != 0 {
-                    continue;
-                }
-            }
-
-            let mut dir_mnt_status = 0u32;
-            if ret_dir & libc::ATTR_DIR_MOUNTSTATUS != 0 && p + 4 <= rec.len() {
-                dir_mnt_status = read_u32(rec, p);
-                p += 4;
-            }
-
-            let mut nlink = 1u32;
-            if ret_file & libc::ATTR_FILE_LINKCOUNT != 0 && p + 4 <= rec.len() {
-                nlink = read_u32(rec, p);
-                p += 4;
-            }
-
-            let mut alloc = 0u64;
-            if ret_file & libc::ATTR_FILE_ALLOCSIZE != 0 && p + 8 <= rec.len() {
-                alloc = read_u64(rec, p);
-                p += 8;
-            }
-
-            let mut logical = 0u64;
-            if ret_file & libc::ATTR_FILE_DATALENGTH != 0 && p + 8 <= rec.len() {
-                logical = read_u64(rec, p);
-                p += 8;
-            }
-
-            let mut clone_id = 0u64;
-            if ret_ext & ATTR_CMNEXT_CLONEID != 0 && p + 8 <= rec.len() {
-                clone_id = read_u64(rec, p);
-                p += 8;
-            }
-
-            let mut ext_flags = 0u64;
-            if ret_ext & ATTR_CMNEXT_EXT_FLAGS != 0 && p + 8 <= rec.len() {
-                ext_flags = read_u64(rec, p);
-            }
-
-            if name.is_empty() || name == "." || name == ".." {
-                continue;
-            }
-
-            let dataless = bsd_flags & SF_DATALESS != 0;
-            if dataless {
-                alloc = 0;
-            }
-
-            let apfs_clone_id =
-                (clone_id != 0 && (ext_flags & EF_SHARES_ALL_BLOCKS != 0)).then_some(clone_id);
-
-            let kind = match obj_type {
-                VDIR if dataless => BulkEntryKind::Skipped,
-                VDIR => {
-                    if ret_dir & libc::ATTR_DIR_MOUNTSTATUS != 0
-                        && (dir_mnt_status & libc::DIR_MNTSTATUS_MNTPOINT != 0)
-                    {
-                        BulkEntryKind::MountPoint
-                    } else {
-                        BulkEntryKind::Directory
-                    }
-                }
-                VREG => BulkEntryKind::File,
-                VLNK => BulkEntryKind::Symlink,
-                _ => BulkEntryKind::Skipped,
-            };
-
-            entries.push(BulkDirEntry {
-                name,
-                kind,
-                allocated_bytes: alloc,
-                logical_bytes: logical,
-                dev,
-                ino,
-                nlink,
-                mtime,
-                dataless,
-                apfs_clone_id,
-            });
-        }
+        parse_getattrlistbulk_buffer(&buf, count as usize, &mut entries);
     }
 
     Ok(entries)

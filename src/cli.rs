@@ -613,9 +613,10 @@ fn cmd_proofs(args: &[String]) -> i32 {
             "tree" | "accounting" => ProofDomain::TreeAccounting,
             "dupes" | "dedup" => ProofDomain::Deduplication,
             "unused" | "stale" => ProofDomain::UnusedConsolidation,
+            "kani" | "rust" | "mir" => ProofDomain::KaniModelChecking,
             other => {
                 eprintln!(
-                    "Unknown proof module '{other}'. Choose one of: safety, tree, dupes, unused"
+                    "Unknown proof module '{other}'. Choose one of: safety, tree, dupes, unused, kani"
                 );
                 return 2;
             }

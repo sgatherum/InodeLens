@@ -254,7 +254,7 @@ impl SafetyPolicy {
                 return Err(format!("Destination '{dst_norm}' is inside protected system path '{f}'"));
             }
         }
-        if let Some(src_parent) = src.parent() {
+        if let Some(src_parent) = Path::new(&src_norm).parent() {
             if normalize_path_str(&src_parent.to_string_lossy()) == dst_norm {
                 return Err(format!("'{}' is already inside '{}'", src.display(), dest_dir.display()));
             }

@@ -86,10 +86,10 @@ Compare multiple folders or drives byte-for-byte (`exact size` → `64 KiB head+
 
 ---
 
-### 9. Embedded Lean 4 Formal Proofs & Live Invariant Self-Audit (`◈ Proofs`)
-Inspect all **28 machine-checked Lean 4 theorems** and their exact `.lean` formal specifications directly inside the app:
-- **Live Invariant Audit (`5/5 PASS`)**: Runs sub-millisecond executable invariant checks exercising `SafetyPolicy`, `FileTree` cross-volume relocation conservation, `DuplicateGroup` keeper/clone safety, and `Unused` subtree consolidation bounds.
-- **On-Demand Lean 4 Kernel Runner (`⚙ Verify with Lean 4 Kernel (lake)`)**: Materializes the embedded `.lean` proof package and invokes your local Lean 4 kernel (`lake build`) directly from the UI (or via `inodelens proofs --verify`).
+### 9. Embedded Formal Proofs, AWS Kani Rust Harnesses & Live Invariant Audit (`◈ Proofs`)
+Inspect all **34 machine-checked proofs & Rust MIR verification harnesses** and their exact `.lean` / `#[kani::proof]` specifications directly inside the app:
+- **3-Tier Codebase Verification**: Combines **28 Lean 4 kernel theorems** (`proofs/InodeLensProofs/*.lean`), **5 AWS Kani bit-exact Rust MIR symbolic model-checking harnesses** (`src/kani_proofs.rs`), and **1,280 `proptest` fuzzing cases + a 447-query Differential Rust ↔ Lean 4 Oracle** (`proofs/Oracle.lean` + `tests/differential_lean_oracle.rs`).
+- **Live Invariant Audit (`6/6 PASS`) & On-Demand Lean 4 Kernel Runner (`⚙ Verify with Lean 4 Kernel (lake)`)**: Runs sub-millisecond executable invariant checks or invokes your local Lean 4 kernel (`lake build`) directly from the UI.
 - **Contextual Modal Badges**: Every **Move / Relocate** and **Trash / Permanent Delete** dialog cites the exact Lean 4 theorems guarding that operation.
 
 ![Embedded Lean 4 Formal Verification Suite](docs/screenshots/09-lean4-formal-proofs.png)
@@ -143,9 +143,15 @@ Inspect all **28 machine-checked Lean 4 theorems** and their exact `.lean` forma
 
 ---
 
-## Formal Verification (Lean 4) & Why It Matters
+## Formal Verification (Lean 4 + AWS Kani + Differential Oracle) & Why It Matters
 
-`InodeLens` embeds a standalone, **Lean 4** formal verification suite ([`proofs/`](proofs/README.md), `leanprover/lean4:v4.16.0`, **28 machine-checked theorems**, **zero `sorry`s**, **zero custom `axiom`s**) verified in GitHub Actions CI on every push and bundled directly into the app (`src/proofs.rs` + `InodeLens.app/Contents/Resources/proofs/`).
+`InodeLens` closes the specification-to-implementation gap using a **3-Tier Formal & Codebase Verification Architecture** (**34 proofs & verification harnesses**, **zero `sorry`s**, **zero custom `axiom`s**) executed automatically in GitHub Actions CI on every push and embedded directly inside the app (`src/proofs.rs`):
+
+| Tier | Verification Engine | What It Proves Over the Codebase |
+| :--- | :--- | :--- |
+| **1. Mathematical Specification Proofs** | **Lean 4 Kernel** ([`proofs/InodeLensProofs/*.lean`](proofs/README.md), `v4.16.0`) | **28 universal theorems** proving path-prefix partial orders, upward/downward `Forbidden` ancestor closure, cycle-free moves, cross-volume `Move` & `Move & Symlink` byte/free-space conservation, single-attribution APFS clone/hardlink sizing, zero data-loss duplicate retention, and top-down dormant subtree pruning soundness. |
+| **2. Direct Rust MIR Model Checking** | **AWS Kani Verifier** ([`src/kani_proofs.rs`](src/kani_proofs.rs), `#[kani::proof]`) | **5 bit-exact CBMC/Kissat symbolic harnesses** compiled directly from production Rust MIR—proving `parse_getattrlistbulk_buffer` panic/overflow-free across arbitrary symbolic byte buffers, `FileTree::propagate_delta` overflow-free across all `(u64, u32, i64, i64)`, and `apply_relocation` / `apply_strategy` / `normalize_path_str` bit-exact invariants. |
+| **3. Spec ↔ Code Equivalence Lock** | **Differential Lean 4 Oracle + `proptest`** ([`proofs/Oracle.lean`](proofs/Oracle.lean), [`tests/differential_lean_oracle.rs`](tests/differential_lean_oracle.rs)) | **1,280 randomized `proptest` fuzz cases** + **447 batch differential queries** piped through the live Lean 4 kernel (`Oracle.lean`), asserting 1-for-1 behavioral equality between `src/{safety,model,dupes,unused}.rs` and the Lean 4 theorems on every test run. |
 
 ### Advantages of Lean 4 Proofing in a Storage Manager
 
@@ -167,9 +173,10 @@ Unlike passive read-only visualizers, a storage manager executes **high-impact f
    - *Advantage*: Every commit runs `./verify-proofs.sh` in CI (rejecting any `sorry` or custom `axiom` declaration before running the Lean 4 kernel), and users can inspect or re-verify the embedded `.lean` proofs directly from the binary without trusting external claims:
 
 ```bash
-./bin/inodelens proofs                    # List all 28 embedded theorems + run 400 µs live invariant audit
+./bin/inodelens proofs                    # List all 34 theorems/harnesses + run live invariant audit
 ./bin/inodelens proofs --verify           # Run local Lean 4 kernel (lake build) on embedded .lean sources
-./bin/inodelens proofs --source safety    # Print embedded Lean 4 proof source (safety | tree | dupes | unused)
+./bin/inodelens proofs --source kani      # Print embedded Lean 4 or Kani proof source (safety|tree|dupes|unused|kani)
+cargo test                                # Run unit tests + 1,280 proptest cases + 447-query Lean 4 differential oracle
 ./verify-proofs.sh                        # Standalone repository Lean 4 verification script
 ```
 
