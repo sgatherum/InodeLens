@@ -32,20 +32,26 @@ pub fn normalize_path_str(raw: &str) -> String {
     while i <= bytes.len() {
         if i == bytes.len() || bytes[i] == b'/' || bytes[i] == b'\\' {
             let seg = &raw[seg_start..i];
-            match seg {
-                "" | "." => {}
-                ".." => {
-                    if let Some(&last) = parts.last() {
-                        if rooted || last != ".." {
-                            parts.pop();
-                        } else {
-                            parts.push("..");
-                        }
-                    } else if !rooted {
+            let sb = seg.as_bytes();
+            let is_empty = sb.is_empty();
+            let is_dot = sb.len() == 1 && sb[0] == b'.';
+            let is_dotdot = sb.len() == 2 && sb[0] == b'.' && sb[1] == b'.';
+            if is_empty || is_dot {
+                // skip empty and `.` segments
+            } else if is_dotdot {
+                if let Some(&last) = parts.last() {
+                    let lb = last.as_bytes();
+                    let last_is_dotdot = lb.len() == 2 && lb[0] == b'.' && lb[1] == b'.';
+                    if rooted || !last_is_dotdot {
+                        parts.pop();
+                    } else {
                         parts.push("..");
                     }
+                } else if !rooted {
+                    parts.push("..");
                 }
-                _ => parts.push(seg),
+            } else {
+                parts.push(seg);
             }
             seg_start = i + 1;
         }

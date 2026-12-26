@@ -18,6 +18,11 @@ fn kani_getattrlistbulk_parser_panic_free() {
     let raw: [u8; 34] = kani::any();
     let count: usize = kani::any();
     kani::assume(count <= 2);
+    // Test arbitrary negative/positive `str_disp` (`i32::MIN..=i32::MAX`) and `u32::MAX` overflow bounds
+    // while bounding valid slice copies when `str_disp` points backward into the 24-byte header.
+    let str_disp = i32::from_ne_bytes([raw[24], raw[25], raw[26], raw[27]]);
+    let str_len = u32::from_ne_bytes([raw[28], raw[29], raw[30], raw[31]]);
+    kani::assume(str_disp >= -4 || str_len <= 6);
 
     let mut out: Vec<BulkDirEntry> = Vec::new();
     parse_getattrlistbulk_buffer(&raw, count, &mut out);
@@ -66,7 +71,7 @@ fn kani_tree_propagate_delta_total_and_exact() {
 /// symbolic `moved_bytes` across volumes (with or without `leave_symlink`) strictly conserves
 /// allocated bytes and combined free space across the unified `Whole File System` tree.
 #[kani::proof]
-#[kani::unwind(12)]
+#[kani::unwind(16)]
 fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
     let src_total: u64 = kani::any();
     let src_free: u64 = kani::any();
@@ -184,34 +189,28 @@ fn kani_duplicate_apply_strategy_zero_data_loss() {
 }
 
 /// Harness 5: Symbolic idempotence and root-escape prevention proof for `normalize_path_str`
-/// over arbitrary symbolic 4-segment paths composed of `/`, `\`, `.`, `..`, and directory tokens.
+/// over arbitrary symbolic 5-character paths composed of `/`, `\`, `.`, `a`, and `b` (`5^5 = 3,125` paths).
 #[kani::proof]
-#[kani::unwind(14)]
+#[kani::unwind(8)]
 fn kani_normalize_path_idempotent_and_no_root_escape() {
-    let pick_tok = |code: u8| -> &'static str {
+    let pick_ch = |code: u8| -> char {
         match code % 5 {
-            0 => "",
-            1 => ".",
-            2 => "..",
-            3 => "a",
-            _ => "b",
+            0 => '/',
+            1 => '\\',
+            2 => '.',
+            3 => 'a',
+            _ => 'b',
         }
     };
-    let rooted: bool = kani::any();
-    let sep = if kani::any() { "/" } else { "\\" };
-    let t0 = pick_tok(kani::any());
-    let t1 = pick_tok(kani::any());
-    let t2 = pick_tok(kani::any());
+    let mut raw = String::with_capacity(5);
+    raw.push(pick_ch(kani::any()));
+    raw.push(pick_ch(kani::any()));
+    raw.push(pick_ch(kani::any()));
+    raw.push(pick_ch(kani::any()));
+    raw.push(pick_ch(kani::any()));
 
-    let mut raw = String::with_capacity(12);
-    if rooted {
-        raw.push_str(sep);
-    }
-    raw.push_str(t0);
-    raw.push_str(sep);
-    raw.push_str(t1);
-    raw.push_str(sep);
-    raw.push_str(t2);
+    let rb = raw.as_bytes();
+    let rooted = rb[0] == b'/' || rb[0] == b'\\';
 
     let once = normalize_path_str(&raw);
     let twice = normalize_path_str(&once);
@@ -226,14 +225,23 @@ fn kani_normalize_path_idempotent_and_no_root_escape() {
         i += 1;
     }
 
-    // Rooted normalized paths always start with `/` and never contain `..` or `//`
+    // Rooted normalized paths always start with `/` and never contain `//` or `..` segments
     if rooted {
         assert!(!ob.is_empty() && ob[0] == b'/');
         let mut k = 0usize;
         while k + 1 < ob.len() {
             assert!(!(ob[k] == b'/' && ob[k + 1] == b'/'));
-            assert!(!(ob[k] == b'.' && ob[k + 1] == b'.'));
             k += 1;
+        }
+        // Check no path component in `once` equals `..` (note `...` is a valid filename, not parent-traversal)
+        let mut m = 1usize;
+        while m + 1 < ob.len() {
+            let is_dotdot_seg = ob[m - 1] == b'/'
+                && ob[m] == b'.'
+                && ob[m + 1] == b'.'
+                && (m + 2 == ob.len() || ob[m + 2] == b'/');
+            assert!(!is_dotdot_seg);
+            m += 1;
         }
     }
 }

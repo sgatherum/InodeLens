@@ -730,7 +730,9 @@ pub fn parse_getattrlistbulk_buffer(buf: &[u8], count: usize, entries: &mut Vec<
             ext_flags = read_u64(rec, p);
         }
 
-        if name_slice.is_empty() || name_slice == b"." || name_slice == b".." {
+        let is_dot = name_slice.len() == 1 && name_slice[0] == b'.';
+        let is_dotdot = name_slice.len() == 2 && name_slice[0] == b'.' && name_slice[1] == b'.';
+        if name_slice.is_empty() || is_dot || is_dotdot {
             continue;
         }
         let name = match std::str::from_utf8(name_slice) {
