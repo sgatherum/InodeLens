@@ -651,8 +651,12 @@ pub fn parse_getattrlistbulk_buffer(buf: &[u8], count: usize, entries: &mut Vec<
                 if start < rec.len() {
                     let end = start.saturating_add(str_len).min(rec.len());
                     let raw = &rec[start..end];
-                    let trimmed = raw.split(|&b| b == 0).next().unwrap_or(raw);
-                    name = String::from_utf8_lossy(trimmed).into_owned();
+                    let nul = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+                    let trimmed = &raw[..nul];
+                    name = match std::str::from_utf8(trimmed) {
+                        Ok(s) => s.to_string(),
+                        Err(_) => String::from_utf8_lossy(trimmed).into_owned(),
+                    };
                 }
             }
         }

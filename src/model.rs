@@ -1,6 +1,6 @@
 //! Compact arena-backed file system tree, live mutation helpers, and search/analytics queries.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 pub type NodeId = u32;
@@ -94,9 +94,9 @@ pub struct FileTree {
     pub root: NodeId,
     pub version: u64,
     /// Maps root/volume anchor nodes to their absolute filesystem path.
-    pub anchor_paths: HashMap<NodeId, PathBuf>,
+    pub anchor_paths: BTreeMap<NodeId, PathBuf>,
     /// Per-volume capacity & free-space metadata keyed by `VolumeRoot` (or single-volume `root`) NodeId.
-    pub volume_metrics: HashMap<NodeId, VolumeMetrics>,
+    pub volume_metrics: BTreeMap<NodeId, VolumeMetrics>,
 }
 
 impl FileTree {
@@ -112,14 +112,14 @@ impl FileTree {
             kind,
             flags: 0,
         };
-        let mut anchor_paths = HashMap::new();
+        let mut anchor_paths = BTreeMap::new();
         anchor_paths.insert(0, path);
         Self {
             nodes: vec![root_node],
             root: 0,
             version: 1,
             anchor_paths,
-            volume_metrics: HashMap::new(),
+            volume_metrics: BTreeMap::new(),
         }
     }
 
@@ -139,8 +139,8 @@ impl FileTree {
             nodes: vec![root_node],
             root: 0,
             version: 1,
-            anchor_paths: HashMap::new(),
-            volume_metrics: HashMap::new(),
+            anchor_paths: BTreeMap::new(),
+            volume_metrics: BTreeMap::new(),
         }
     }
 

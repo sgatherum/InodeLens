@@ -126,15 +126,17 @@ impl DuplicateGroup {
         };
 
         // Recompute `shares_physical_blocks` relative to kept items so we don't mark zero-gain clones!
-        let mut kept_inodes = HashSet::new();
-        let mut kept_clones = HashSet::new();
+        let mut kept_inodes: Vec<(u64, u64)> = Vec::new();
+        let mut kept_clones: Vec<(u64, u64)> = Vec::new();
         for (i, c) in self.copies.iter().enumerate() {
             if i == keeper_idx || c.locked_in_library {
-                if c.ino != 0 {
-                    kept_inodes.insert((c.dev, c.ino));
+                if c.ino != 0 && !kept_inodes.contains(&(c.dev, c.ino)) {
+                    kept_inodes.push((c.dev, c.ino));
                 }
                 if let Some(cid) = c.apfs_clone_id {
-                    kept_clones.insert((c.dev, cid));
+                    if !kept_clones.contains(&(c.dev, cid)) {
+                        kept_clones.push((c.dev, cid));
+                    }
                 }
             }
         }

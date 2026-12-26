@@ -22,10 +22,9 @@ impl SafetyVerdict {
 
 /// Normalizes a Unix/Windows path string without touching disk (collapsing `.`, `..`, and duplicate slashes).
 pub fn normalize_path_str(raw: &str) -> String {
-    let unified = raw.replace('\\', "/");
-    let rooted = unified.starts_with('/');
+    let rooted = raw.starts_with('/') || raw.starts_with('\\');
     let mut parts: Vec<&str> = Vec::new();
-    for seg in unified.split('/') {
+    for seg in raw.split(['/', '\\']) {
         match seg {
             "" | "." => {}
             ".." => {
@@ -38,11 +37,17 @@ pub fn normalize_path_str(raw: &str) -> String {
             _ => parts.push(seg),
         }
     }
+    let mut out = String::with_capacity(raw.len().max(1));
     if rooted {
-        format!("/{}", parts.join("/"))
-    } else {
-        parts.join("/")
+        out.push('/');
     }
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push('/');
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 fn is_equal_or_under(candidate: &str, base: &str) -> bool {

@@ -634,7 +634,7 @@ pub fn open_in_terminal(path: &Path) {
     {
         let _ = Command::new("open").arg("-a").arg("Terminal").arg(dir).spawn();
     }
-    let _ = NO_NODE;
+    let _ = (dir, NO_NODE);
 }
 
 #[cfg(test)]

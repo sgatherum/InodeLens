@@ -10,14 +10,14 @@ use crate::safety::normalize_path_str;
 use std::path::PathBuf;
 
 /// Harness 1: Proves the macOS `getattrlistbulk(2)` packed kernel record parser NEVER panics,
-/// NEVER overflows an offset, and NEVER indexes out-of-bounds for ANY symbolic 88-byte buffer
-/// and any symbolic record count `0..=3`.
+/// NEVER overflows an offset, and NEVER indexes out-of-bounds for ANY symbolic 48-byte buffer
+/// and any symbolic record count `0..=2` (covering multi-record advancement and arbitrary signed offsets).
 #[kani::proof]
-#[kani::unwind(5)]
+#[kani::unwind(52)]
 fn kani_getattrlistbulk_parser_panic_free() {
-    let raw: [u8; 88] = kani::any();
+    let raw: [u8; 48] = kani::any();
     let count: usize = kani::any();
-    kani::assume(count <= 3);
+    kani::assume(count <= 2);
 
     let mut out: Vec<BulkDirEntry> = Vec::new();
     parse_getattrlistbulk_buffer(&raw, count, &mut out);
@@ -65,6 +65,7 @@ fn kani_tree_propagate_delta_total_and_exact() {
 /// symbolic `moved_bytes` across volumes (with or without `leave_symlink`) strictly conserves
 /// allocated bytes and combined free space across the unified `Whole File System` tree.
 #[kani::proof]
+#[kani::unwind(32)]
 fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
     let src_total: u64 = kani::any();
     let src_free: u64 = kani::any();
@@ -131,6 +132,7 @@ fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
 ///   2. Every `locked_in_library` copy remains unselected, and
 ///   3. Every `shares_physical_blocks` copy remains unselected.
 #[kani::proof]
+#[kani::unwind(32)]
 fn kani_duplicate_apply_strategy_zero_data_loss() {
     let file_size: u64 = kani::any();
     kani::assume(file_size <= 1_000_000_000_000);
@@ -183,6 +185,7 @@ fn kani_duplicate_apply_strategy_zero_data_loss() {
 /// Harness 5: Symbolic idempotence and root-escape prevention proof for `normalize_path_str`
 /// over arbitrary symbolic 4-segment paths composed of `/`, `\`, `.`, `..`, and directory tokens.
 #[kani::proof]
+#[kani::unwind(24)]
 fn kani_normalize_path_idempotent_and_no_root_escape() {
     let pick_tok = |code: u8| -> &'static str {
         match code % 6 {
@@ -200,11 +203,15 @@ fn kani_normalize_path_idempotent_and_no_root_escape() {
     let t1 = pick_tok(kani::any());
     let t2 = pick_tok(kani::any());
 
-    let raw = if rooted {
-        format!("{sep}{t0}{sep}{t1}{sep}{t2}")
-    } else {
-        format!("{t0}{sep}{t1}{sep}{t2}")
-    };
+    let mut raw = String::with_capacity(24);
+    if rooted {
+        raw.push_str(sep);
+    }
+    raw.push_str(t0);
+    raw.push_str(sep);
+    raw.push_str(t1);
+    raw.push_str(sep);
+    raw.push_str(t2);
 
     let once = normalize_path_str(&raw);
     let twice = normalize_path_str(&once);

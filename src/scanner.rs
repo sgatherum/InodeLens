@@ -135,6 +135,7 @@ struct WorkQueue {
 struct ScanSharedState {
     scopes: Vec<VolumeScope>,
     seen_hardlinks: Mutex<HashSet<(u64, u64)>>,
+    #[allow(dead_code)]
     seen_clones: Mutex<HashSet<(u64, u64)>>,
     progress: Arc<ScanProgress>,
 }
