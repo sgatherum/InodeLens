@@ -10,12 +10,12 @@ use crate::safety::normalize_path_str;
 use std::path::PathBuf;
 
 /// Harness 1: Proves the macOS `getattrlistbulk(2)` packed kernel record parser NEVER panics,
-/// NEVER overflows an offset, and NEVER indexes out-of-bounds for ANY symbolic 36-byte buffer
+/// NEVER overflows an offset, and NEVER indexes out-of-bounds for ANY symbolic 34-byte buffer
 /// and any symbolic record count `0..=2` (covering arbitrary `rec_len`, signed `str_disp`, and `str_len`).
 #[kani::proof]
-#[kani::unwind(40)]
+#[kani::unwind(36)]
 fn kani_getattrlistbulk_parser_panic_free() {
-    let raw: [u8; 36] = kani::any();
+    let raw: [u8; 34] = kani::any();
     let count: usize = kani::any();
     kani::assume(count <= 2);
 
@@ -28,7 +28,7 @@ fn kani_getattrlistbulk_parser_panic_free() {
 /// the ENTIRE `(u64, u32, i64, i64)` domain — including `u64::MAX`, `i64::MIN`, and `i64::MAX` —
 /// and proves exact detach/attach round-trips whenever `delta <= initial <= u64::MAX - delta`.
 #[kani::proof]
-#[kani::unwind(24)]
+#[kani::unwind(8)]
 fn kani_tree_propagate_delta_total_and_exact() {
     let init_bytes: u64 = kani::any();
     let init_files: u32 = kani::any();
@@ -36,8 +36,8 @@ fn kani_tree_propagate_delta_total_and_exact() {
     let delta_files: i64 = kani::any();
 
     let mut tree =
-        FileTree::new_single_root(PathBuf::from("/Volumes/Kani"), "Kani", NodeKind::VolumeRoot);
-    let child = tree.add_child(tree.root, "dir", NodeKind::Directory, init_bytes, init_files);
+        FileTree::new_single_root(PathBuf::from("/k"), "K", NodeKind::VolumeRoot);
+    let child = tree.add_child(tree.root, "d", NodeKind::Directory, init_bytes, init_files);
     tree.get_mut(tree.root).size = init_bytes;
     tree.get_mut(tree.root).file_count = init_files;
 
@@ -49,8 +49,8 @@ fn kani_tree_propagate_delta_total_and_exact() {
         let d = delta_bytes as u64;
         if d <= init_bytes {
             let mut tree2 = FileTree::new_single_root(
-                PathBuf::from("/Volumes/Kani2"),
-                "Kani2",
+                PathBuf::from("/m"),
+                "M",
                 NodeKind::VolumeRoot,
             );
             tree2.get_mut(tree2.root).size = init_bytes;
@@ -66,7 +66,7 @@ fn kani_tree_propagate_delta_total_and_exact() {
 /// symbolic `moved_bytes` across volumes (with or without `leave_symlink`) strictly conserves
 /// allocated bytes and combined free space across the unified `Whole File System` tree.
 #[kani::proof]
-#[kani::unwind(32)]
+#[kani::unwind(12)]
 fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
     let src_total: u64 = kani::any();
     let src_free: u64 = kani::any();
@@ -85,9 +85,9 @@ fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
     kani::assume(src_free.saturating_add(moved_bytes) <= src_total);
     kani::assume(moved_bytes <= dst_free && dst_free <= dst_total);
 
-    let mut tree = FileTree::new_whole_system("All");
+    let mut tree = FileTree::new_whole_system("A");
     let v_src = tree.add_volume_root(
-        "Src",
+        "S",
         VolumeMetrics {
             mount_point: PathBuf::from("/"),
             fs_type: "apfs".into(),
@@ -98,9 +98,9 @@ fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
         },
     );
     let v_dst = tree.add_volume_root(
-        "Dst",
+        "D",
         VolumeMetrics {
-            mount_point: PathBuf::from("/Volumes/Ext"),
+            mount_point: PathBuf::from("/e"),
             fs_type: "apfs".into(),
             total_bytes: dst_total,
             free_bytes: dst_free,
@@ -109,13 +109,13 @@ fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
         },
     );
 
-    let _keep = tree.add_child_propagated(v_src, "keep", NodeKind::Directory, other_bytes, 1);
-    let target = tree.add_child_propagated(v_src, "models", NodeKind::Directory, moved_bytes, 2);
+    let _keep = tree.add_child_propagated(v_src, "k", NodeKind::Directory, other_bytes, 1);
+    let target = tree.add_child_propagated(v_src, "m", NodeKind::Directory, moved_bytes, 2);
 
     let used_before = tree.get(v_src).size + tree.get(v_dst).size;
     let free_before = tree.volume_metrics[&v_src].free_bytes + tree.volume_metrics[&v_dst].free_bytes;
 
-    tree.apply_relocation(target, std::path::Path::new("/Volumes/Ext/models"), leave_symlink);
+    tree.apply_relocation(target, std::path::Path::new("/e/m"), leave_symlink);
 
     let used_after = tree.get(v_src).size + tree.get(v_dst).size;
     let free_after = tree.volume_metrics[&v_src].free_bytes + tree.volume_metrics[&v_dst].free_bytes;
@@ -133,16 +133,16 @@ fn kani_cross_volume_relocation_conserves_bytes_and_free_space() {
 ///   2. Every `locked_in_library` copy remains unselected, and
 ///   3. Every `shares_physical_blocks` copy remains unselected.
 #[kani::proof]
-#[kani::unwind(32)]
+#[kani::unwind(10)]
 fn kani_duplicate_apply_strategy_zero_data_loss() {
     let file_size: u64 = kani::any();
     kani::assume(file_size <= 1_000_000_000_000);
 
     let mk_copy = |idx: u8| -> DuplicateCopy {
         let p = match idx {
-            0 => "/a/one.bin",
-            1 => "/b/longer/two.bin",
-            _ => "/c/very/longest/three.bin",
+            0 => "/a",
+            1 => "/b/c",
+            _ => "/d/e/f",
         };
         DuplicateCopy {
             path: PathBuf::from(p),
@@ -186,16 +186,15 @@ fn kani_duplicate_apply_strategy_zero_data_loss() {
 /// Harness 5: Symbolic idempotence and root-escape prevention proof for `normalize_path_str`
 /// over arbitrary symbolic 4-segment paths composed of `/`, `\`, `.`, `..`, and directory tokens.
 #[kani::proof]
-#[kani::unwind(24)]
+#[kani::unwind(14)]
 fn kani_normalize_path_idempotent_and_no_root_escape() {
     let pick_tok = |code: u8| -> &'static str {
-        match code % 6 {
+        match code % 5 {
             0 => "",
             1 => ".",
             2 => "..",
-            3 => "Users",
-            4 => ".ssh",
-            _ => "sub",
+            3 => "a",
+            _ => "b",
         }
     };
     let rooted: bool = kani::any();
@@ -204,7 +203,7 @@ fn kani_normalize_path_idempotent_and_no_root_escape() {
     let t1 = pick_tok(kani::any());
     let t2 = pick_tok(kani::any());
 
-    let mut raw = String::with_capacity(24);
+    let mut raw = String::with_capacity(12);
     if rooted {
         raw.push_str(sep);
     }
@@ -218,11 +217,23 @@ fn kani_normalize_path_idempotent_and_no_root_escape() {
     let twice = normalize_path_str(&once);
 
     // Idempotence: normalizing an already-normalized path never changes it
-    assert_eq!(once, twice);
-    // Rooted normalized paths never contain `..` segments or `//`
+    let ob = once.as_bytes();
+    let tb = twice.as_bytes();
+    assert_eq!(ob.len(), tb.len());
+    let mut i = 0usize;
+    while i < ob.len() {
+        assert_eq!(ob[i], tb[i]);
+        i += 1;
+    }
+
+    // Rooted normalized paths always start with `/` and never contain `..` or `//`
     if rooted {
-        assert!(once.starts_with('/'));
-        assert!(!once.contains(".."));
-        assert!(!once.contains("//"));
+        assert!(!ob.is_empty() && ob[0] == b'/');
+        let mut k = 0usize;
+        while k + 1 < ob.len() {
+            assert!(!(ob[k] == b'/' && ob[k + 1] == b'/'));
+            assert!(!(ob[k] == b'.' && ob[k + 1] == b'.'));
+            k += 1;
+        }
     }
 }

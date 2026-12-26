@@ -21,31 +21,47 @@ impl SafetyVerdict {
 }
 
 /// Normalizes a Unix/Windows path string without touching disk (collapsing `.`, `..`, and duplicate slashes).
+/// Uses direct ASCII separator slicing (`'/'` and `'\\'` are single-byte ASCII `< 0x80`, never inside multi-byte UTF-8)
+/// for zero intermediate allocations and fast symbolic verification in AWS Kani.
 pub fn normalize_path_str(raw: &str) -> String {
-    let rooted = raw.starts_with('/') || raw.starts_with('\\');
+    let bytes = raw.as_bytes();
+    let rooted = matches!(bytes.first(), Some(b'/' | b'\\'));
     let mut parts: Vec<&str> = Vec::new();
-    for seg in raw.split(['/', '\\']) {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                if !parts.is_empty() && (rooted || *parts.last().unwrap() != "..") {
-                    parts.pop();
-                } else if !rooted {
-                    parts.push("..");
+    let mut seg_start = 0usize;
+    let mut i = 0usize;
+    while i <= bytes.len() {
+        if i == bytes.len() || bytes[i] == b'/' || bytes[i] == b'\\' {
+            let seg = &raw[seg_start..i];
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    if let Some(&last) = parts.last() {
+                        if rooted || last != ".." {
+                            parts.pop();
+                        } else {
+                            parts.push("..");
+                        }
+                    } else if !rooted {
+                        parts.push("..");
+                    }
                 }
+                _ => parts.push(seg),
             }
-            _ => parts.push(seg),
+            seg_start = i + 1;
         }
+        i += 1;
     }
     let mut out = String::with_capacity(raw.len().max(1));
     if rooted {
         out.push('/');
     }
-    for (i, part) in parts.iter().enumerate() {
-        if i > 0 {
+    let mut idx = 0usize;
+    while idx < parts.len() {
+        if idx > 0 {
             out.push('/');
         }
-        out.push_str(part);
+        out.push_str(parts[idx]);
+        idx += 1;
     }
     out
 }
