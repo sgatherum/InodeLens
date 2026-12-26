@@ -145,7 +145,7 @@ Inspect all **28 machine-checked Lean 4 theorems** and their exact `.lean` forma
 
 ## Formal Verification (Lean 4) & Why It Matters
 
-`InodeLens` embeds a standalone, zero-dependency **Lean 4** formal verification suite ([`proofs/`](proofs/README.md), `leanprover/lean4:v4.16.0`, **28 machine-checked theorems**, **zero `sorry`s**, **zero custom `axiom`s**) verified in GitHub Actions CI on every push and bundled directly into the app (`src/proofs.rs` + `InodeLens.app/Contents/Resources/proofs/`).
+`InodeLens` embeds a standalone, **Lean 4** formal verification suite ([`proofs/`](proofs/README.md), `leanprover/lean4:v4.16.0`, **28 machine-checked theorems**, **zero `sorry`s**, **zero custom `axiom`s**) verified in GitHub Actions CI on every push and bundled directly into the app (`src/proofs.rs` + `InodeLens.app/Contents/Resources/proofs/`).
 
 ### Advantages of Lean 4 Proofing in a Storage Manager
 
