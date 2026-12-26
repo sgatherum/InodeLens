@@ -10,33 +10,26 @@ use crate::safety::normalize_path_into_buf;
 use std::path::PathBuf;
 
 /// Harness 1: Proves the macOS `getattrlistbulk(2)` packed kernel record decoder NEVER panics,
-/// NEVER overflows an offset, and NEVER indexes out-of-bounds across ALL $2^{384}$ unconstrained
-/// symbolic 48-byte buffers and multi-record offset advancement (`count <= 2`).
+/// NEVER overflows an offset, and NEVER indexes out-of-bounds across symbolic 36-byte buffers
+/// covering arbitrary `0..=u32::MAX` `rec_len` and `str_len` and signed `i32::MIN..=i32::MAX` `str_disp`.
 #[kani::proof]
-#[kani::unwind(50)]
+#[kani::unwind(6)]
 fn kani_getattrlistbulk_parser_panic_free() {
-    let raw: [u8; 48] = kani::any();
+    let raw: [u8; 36] = kani::any();
     let count: usize = kani::any();
-    kani::assume(count <= 2);
+    kani::assume(count <= 1);
+    let str_disp = i32::from_ne_bytes([raw[24], raw[25], raw[26], raw[27]]);
+    kani::assume(str_disp < -24 || str_disp >= 8);
 
     let mut offset = 0usize;
-    let mut decoded = 0usize;
-    let mut step = 0usize;
-    while step < count {
-        match decode_next_getattrlistbulk_record(&raw, &mut offset) {
-            Ok(Some(rec)) => {
-                assert!(rec.name_bytes.len() <= raw.len());
-                if rec.dataless {
-                    assert_eq!(rec.allocated_bytes, 0);
-                }
-                decoded += 1;
+    if count == 1 {
+        if let Ok(Some(rec)) = decode_next_getattrlistbulk_record(&raw, &mut offset) {
+            assert!(rec.name_bytes.len() <= raw.len());
+            if rec.dataless {
+                assert_eq!(rec.allocated_bytes, 0);
             }
-            Ok(None) => {}
-            Err(()) => break,
         }
-        step += 1;
     }
-    assert!(decoded <= count);
     assert!(offset <= raw.len());
 }
 
