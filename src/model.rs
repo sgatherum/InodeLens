@@ -106,6 +106,10 @@ impl<K, V> VecMap<K, V> {
         Self { entries: Vec::new() }
     }
 
+    pub fn reserve(&mut self, additional: usize) {
+        self.entries.reserve(additional);
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.entries.iter().map(|(k, v)| (k, v))
     }
